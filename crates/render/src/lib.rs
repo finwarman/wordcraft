@@ -318,6 +318,20 @@ pub fn render_page(doc: &Document, page: &Page, scale: f32, opts: &RenderOptions
     render_region(doc, page, w, h, Affine::scale(scale as f64), opts)
 }
 
+/// A crop in whole-page raster pixels. Integer origins keep the page's pixel grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PixelRegion {
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+}
+
+/// Render a page crop at the same scale and pixel origin as a whole-page raster.
+pub fn render_pixels(doc: &Document, page: &Page, scale: f32, region: PixelRegion, opts: &RenderOptions) -> Rendered {
+    let scale = if scale.is_finite() && scale > 0.0 { f64::from(scale) } else { 1.0 };
+    let view = Affine::new([scale, 0.0, 0.0, scale, -f64::from(region.origin[0]), -f64::from(region.origin[1])]);
+    render_region(doc, page, region.size[0], region.size[1], view, opts)
+}
+
 /// Render a page into a `w`×`h` raster with `view` (page points → pixels).
 pub fn render_region(doc: &Document, page: &Page, w: u32, h: u32, view: Affine, opts: &RenderOptions) -> Rendered {
     render_region_capped(doc, page, w, h, view, opts, wordcraft_geom::MAX_RASTER_PIXELS)

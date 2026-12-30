@@ -3,6 +3,8 @@
 //! The framework draws the bars; this module keeps the rules the app owns: which commands the Quick Access
 //! Toolbar holds, when AutoSave can switch on and what the status bar says.
 
+mod fin_caption;
+
 use crate::{StatusCount, StatusCounts, WordApp};
 
 pub(crate) mod screen_bar;
@@ -304,6 +306,10 @@ impl WordApp {
 
     /// Version stamp for `AppShell`'s `title_bar` slot (`None` while popups/keytips are active so they run live).
     pub(crate) fn title_bar_slot_version(&self) -> Option<u64> {
+        // Native caption gestures run on pointer events, including while the document owns focus.
+        if crate::fin_theme::palette(self.ui.theme).is_some() {
+            return None;
+        }
         use std::hash::{Hash as _, Hasher as _};
         if self.chrome.undo || self.chrome.undo_closing.is_some() || self.chrome.search || self.keytips_active {
             return None;

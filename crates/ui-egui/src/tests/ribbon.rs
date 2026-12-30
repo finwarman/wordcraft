@@ -157,7 +157,7 @@ fn a_ribbon_tab_picked_from_more_tabs_has_the_focus_unless_it_was_clicked() {
     // Home is the open tab, so its row is a checked one.
     let (help, home) = ((Role::MenuItem, "Help"), (Role::MenuItemCheckBox, "Home"));
     for (how, (row, tab)) in [("screen reader", help), ("screen reader", home), ("keys", help), ("pointer", help)] {
-        let mut h = crate::test_harness::builder().with_size(egui::vec2(760.0, 700.0)).build_eframe(|_| typed());
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(crate::window_geometry::MIN_SIZE.x, 700.0)).build_eframe(|_| typed());
         h.run_steps(4);
         assert!(h.query_by_role_and_label(Role::Tab, "Help").is_none(), "the strip has no room for Help");
         if how == "keys" {

@@ -26,12 +26,18 @@ macro_rules! tl {
     };
 }
 
+mod application_icon;
+pub use application_icon::application_icon;
 pub mod a11y;
 pub mod a11y_pane;
 pub mod backstage;
 pub mod canvas;
 pub mod caret_glide;
 pub mod chrome;
+mod cursor_trail;
+mod fin_fonts;
+mod fin_theme;
+mod theme_shared;
 // PLAN: the `colors` module line stays because `more_colors` (ribbon-w11, rb.A4) names `colors::Target`; the sheet's removal list assumed the dialog went with it.
 pub mod colors;
 pub mod content_controls;
@@ -118,7 +124,7 @@ pub(crate) use app::works_without_document;
 pub use app::fonts::ui_fonts;
 #[cfg(any(windows, unix))]
 pub use printing::native_print_papers;
-pub use services::{PrintPaper, Services};
+pub use services::{PrintPaper, Services, UpdateHook};
 pub use state::{AutoSaveBlock, keeps_everything};
 
 /// A status-bar message and when it stops showing.
@@ -413,8 +419,20 @@ pub(crate) fn migrate_units(v: &mut Value) {
     }
 }
 
+/// Whether a native run participates in the user's desktop or renders isolated QA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchMode {
+    #[default]
+    Interactive,
+    Background,
+}
+
 /// The application.
 pub struct WordApp {
+    notified_theme: Option<theme::Appearance>,
+    classic_fonts: fin_fonts::Fonts,
+    background_ui: bool,
+    cursor_trail: cursor_trail::Trail,
     pub session: Session,
     pub ui: prefs::Prefs,
     /// Shared like the recent list itself, so a change of agent access invalidates every window.

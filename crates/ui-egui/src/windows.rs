@@ -620,7 +620,7 @@ impl WordApp {
         let windowless = windowless_root(&ctx);
         if !windowless {
             let raise_root = self.windows.list.get_mut(root).is_some_and(|w| std::mem::take(&mut w.raise));
-            if raise_root {
+            if raise_root && !self.background_ui {
                 WindowHost::of(&ctx).act(ViewportId::ROOT, WindowAction::Focus);
             }
             self.draw_entry(ui, root.get());
@@ -642,7 +642,7 @@ impl WordApp {
             let mut window = DocumentWindow::new(Self::title_in(&menu, id))
                 .id(window_container_id(id))
                 .overlay(|overlay| overlay.size_limits(SizeLimits::at_least(MIN_SIZE)));
-            if raise {
+            if raise && !self.background_ui {
                 window = window.raise();
             }
             let first = windowless && id == root && self.windows.main_window.is_none();
@@ -674,6 +674,11 @@ impl WordApp {
             // placement is established, so restoring it still uses that placement.
             if maximize && let Some(viewport) = self.windows.viewport_of(&ctx, id) {
                 WindowHost::of(&ctx).act(viewport, WindowAction::SetMaximized(true));
+            }
+            if self.background_ui
+                && let Some(viewport) = self.windows.viewport_of(&ctx, id)
+            {
+                ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Visible(false));
             }
             if out.focus_gained {
                 self.windows.list.focus(id);

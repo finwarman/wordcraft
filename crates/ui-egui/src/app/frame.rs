@@ -4,7 +4,7 @@ use craft::theme::variant::Tone;
 use craft::ui::bars::StatusMessage;
 use craft::ui::contract::Bind;
 use craft::ui::runtime::env::ShellRegions;
-use craft::ui::shell::{AppShell, ScreenModeSet, Slot, SlotSize};
+use craft::ui::shell::{AppShell, PageKind, ScreenModeSet, Slot, SlotSize};
 
 use crate::i18n;
 use crate::language_packs;
@@ -76,6 +76,9 @@ impl WordApp {
     /// shell's regions; a window another command swapped in mid-draw returns none.
     pub(super) fn paint_window(&mut self, ui: &mut egui::Ui) -> ShellRegions {
         crate::announce::expose(self, ui.ctx());
+        if self.ui.backstage || !self.has_document() {
+            self.canvas.clear_rasters();
+        }
         if self.chrome.ribbon_context_menu {
             self.chrome.ribbon_context_menu_tick = self.chrome.ribbon_context_menu_tick.wrapping_add(1);
         }
@@ -101,6 +104,7 @@ impl WordApp {
             .dropped(Bind::given(dropped))
             .window_title(self.window_title())
             .page(self.ui.backstage, crate::backstage::scope(), |_| None, crate::backstage::show)
+            .page_kind(if crate::fin_theme::palette(self.ui.theme).is_some() { PageKind::BelowTitle } else { PageKind::Window })
             .title_bar(WordApp::title_bar_slot_version, chrome::title_bar::show)
             .top(Slot::new("screenBar").screen_bar(), WordApp::screen_bar_slot_version, chrome::screen_bar::show)
             // The ribbon is a tab strip over a group row: its slots are as tall as it is and stack it. A slot of the

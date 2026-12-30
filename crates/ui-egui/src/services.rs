@@ -1,3 +1,6 @@
+/// Starts one bounded launcher request.
+pub type UpdateHook = Box<dyn Fn() -> std::sync::mpsc::Receiver<Result<(), String>>>;
+
 /// Shows the selected printer's driver dialog, owned by the requesting viewport.
 pub type PrintProperties = Box<dyn Fn(&mut craft::print::Job, &egui::Context, egui::ViewportId) -> Result<bool, String>>;
 
@@ -12,6 +15,12 @@ pub struct PrintPaper {
 /// reach the app through the framework's host, not through here.
 #[derive(Default)]
 pub struct Services {
+    /// Optional installed Windows-style UI face, resolved off the UI thread.
+    pub load_ui_fonts: Option<crate::theme::UiFontHook>,
+    /// The host updates its Dock icon only when the selected palette changes.
+    pub on_theme: Option<Box<dyn Fn(crate::theme::Appearance)>>,
+    /// Opens the fork launcher. Official self-update never runs in this build.
+    pub check_updates: Option<UpdateHook>,
     /// Printing: the print job layer over the host's jobs (desktop printers, the browser's print
     /// dialog on the web).
     pub print: Option<craft::print::spool::Spool>,

@@ -36,6 +36,12 @@ pub(super) fn view_key(app: &WordApp, dim_body: bool, hidden: Option<&Pos>) -> u
     // A page drawn without a dragged object must not pass for the page with it: the drag starts
     // and ends change the key once each, so the page is rendered again then and only then.
     hidden.hash(&mut h);
+    // Preview layouts can reuse paragraph addresses after earlier previews are dropped.
+    if let Some(preview) = &app.canvas.layout_preview
+        && preview.shown.is_some()
+    {
+        let _ = write!(HashFmt(&mut h), "{:?}", preview.request);
+    }
     h.finish()
 }
 

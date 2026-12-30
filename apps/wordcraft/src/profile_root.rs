@@ -13,11 +13,11 @@ use std::path::PathBuf;
 
 use craft_nightly::AppProfileSpec;
 
-pub const APP_ID: &str = "wordcraft";
+pub const APP_ID: &str = "wordcraft-fin";
 pub const DISPLAY_NAME: &str = "WordCraft";
-pub const STABLE_PACKAGE_ID: &str = "ai.storyteller.wordcraft";
-pub const NIGHTLY_PACKAGE_ID: &str = "ai.storyteller.wordcraft.nightly";
-pub const STABLE_DIR_NAMES: &[&str] = &["wordcraft", "WordCraft", "craft-fonts", "Craft Fonts"];
+pub const STABLE_PACKAGE_ID: &str = "dev.f1nb0.wordcraft";
+pub const NIGHTLY_PACKAGE_ID: &str = "dev.f1nb0.wordcraft.nightly";
+pub const STABLE_DIR_NAMES: &[&str] = &["wordcraft-fin", "WordCraft Fin", "wordcraft", "WordCraft", "craft-fonts", "Craft Fonts"];
 pub const FORBIDDEN_ENV_VARS: &[&str] = &["WORDCRAFT_PROFILE_DIR"];
 pub const FOLDER_ONLY_ENTRIES: &[&str] = &["recovery", "logs", "fonts", "Templates", "FontStore"];
 
@@ -79,6 +79,10 @@ fn extra_forbidden_roots_with(env: impl Fn(&str) -> Option<OsString>) -> Vec<Pat
     #[cfg(target_os = "macos")]
     {
         roots.push(PathBuf::from("/Applications/WordCraft.app"));
+        if let Some(home) = non_empty_abs(&env, "HOME") {
+            roots.push(home.join("Applications/f1nb0/WordCraft.app"));
+            roots.push(home.join("Library/Application Support/WordCraft Fin"));
+        }
         if let Some(home) = non_empty_abs(&env, "HOME") {
             let library = home.join("Library");
             roots.push(library.join("Preferences/ai.storyteller.wordcraft.plist"));

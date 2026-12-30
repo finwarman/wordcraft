@@ -19,6 +19,8 @@ mod build_channel;
 mod build_flavor;
 mod control_server;
 mod default_apps;
+#[cfg(target_os = "macos")]
+mod dock_icon;
 mod gpu_memory;
 mod launch_profile;
 #[cfg(any(target_os = "macos", test))]
@@ -30,6 +32,8 @@ mod primary;
 mod process_identity;
 mod profile_root;
 mod region;
+mod ui_fonts;
+mod updates;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -423,13 +427,21 @@ fn decode_png(bytes: &[u8]) -> Option<ClipboardImage> {
     Some(ClipboardImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
 }
 
-/// Window, Dock and taskbar icon.
+/// The custom caption owns native window actions on every desktop.
+fn fork_frame(backend: Backend) -> craft::window::policy::Decision {
+    use craft::window::policy::{CaptionFamily, Captions, Frame, TitleBarPref};
+    use craft::window::{Button, Layout, Prefix};
+    let mut decision = craft::window::policy::decide_for(Prefix::default(), backend, TitleBarPref::Integrated);
+    decision.frame = Frame::Integrated(Captions {
+        family: CaptionFamily::Windows,
+        layout: Layout { left: vec![], right: vec![Button::Minimize, Button::Maximize, Button::Close] },
+    });
+    decision
+}
+
+/// Original fork artwork, independent of the official application's bundle.
 fn app_icon() -> Option<egui::IconData> {
-    #[cfg(target_os = "macos")]
-    let png: &[u8] = include_bytes!("../../../assets/app-icon/wordcraft-macos-512.png");
-    #[cfg(not(target_os = "macos"))]
-    let png: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png");
-    eframe::icon_data::from_png_bytes(png).map_err(|e| log::warn!("app icon: {e}")).ok()
+    Some(wordcraft_ui_egui::application_icon(wordcraft_ui_egui::theme::Appearance::Classic))
 }
 
 const USAGE: &str = "\
@@ -681,23 +693,9 @@ fn main() -> eframe::Result {
         std::process::exit(code);
     }
     let Some(arguments) = prepare_launch() else { return Ok(()) };
-    // Windows: the update helper is a copy of this program started with `--finish-update`.
-    // A Nightly never updates itself: the Launcher owns its updates.
-    #[cfg(windows)]
-    if !launch_profile::current().is_nightly()
-        && let Some(result) = craft::update::self_update::finish(&wordcraft_ui_egui::UPDATE_APP, &arguments)
-    {
-        std::process::exit(i32::from(result.is_err()));
-    }
     // Linux: before anything reads another program's AppImage variables, or a thread starts (#5653).
     #[cfg(target_os = "linux")]
     let start_over_failed = appimage_env::drop_inherited();
-    // Still carrying them, this process must never update itself: the update would replace the
-    // other program's file.
-    #[cfg(target_os = "linux")]
-    let updates_unsafe = start_over_failed.is_some();
-    #[cfg(not(target_os = "linux"))]
-    let updates_unsafe = false;
     // Before any thread or logger starts: re-exec on Linux glibc with MALLOC_TRIM_THRESHOLD_
     // fixed so large freed document/render buffers return to the OS.
     wordcraft_engine::malloc_tuning::apply();
@@ -711,6 +709,7 @@ fn main() -> eframe::Result {
     }
     let mut flags = ControlOptions::default();
     let mut sample = false;
+    let mut background = false;
     let (args, other_files) = text_args(arguments);
     // The Launcher's own hand-off: `--` ends the options, so nothing after it is read as one and
     // the separator itself never becomes a document.
@@ -752,6 +751,7 @@ fn main() -> eframe::Result {
                 None => missing_value = Some("--control-token-file"),
             },
             "--sample" => sample = true,
+            "--background-ui" => background = true,
             "--version" => {
                 // A nightly build reported its channel line before this parser ran.
                 println!("wordcraft {} ({})", env!("CARGO_PKG_VERSION"), build_sha());
@@ -834,6 +834,20 @@ fn main() -> eframe::Result {
             .with_title_shown(false),
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    {
+        options.wgpu_options.surface = eframe::SurfaceConfig::LOW_LATENCY;
+        options.viewport = options.viewport.with_decorations(false);
+        if background {
+            options.event_loop_builder = Some(Box::new(|builder| {
+                use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+                builder.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false).with_default_menu(false);
+            }));
+        }
+    }
+    if background {
+        options.viewport = options.viewport.with_visible(false).with_active(false);
+    }
     if let Some(icon) = app_icon() {
         options.viewport = options.viewport.with_icon(icon);
     }
@@ -923,7 +937,7 @@ fn main() -> eframe::Result {
     // The root window is never shown (ADR 0001): eframe runs a windowless root and every document is a child
     // window. X11, XWayland and BSD on X11 cannot, so they keep the visible root (the ADR's amendment). The mode
     // is read by the app creator, which runs once the mode is settled.
-    let windowless = Arc::new(std::sync::atomic::AtomicBool::new(!x11));
+    let windowless = Arc::new(std::sync::atomic::AtomicBool::new(!x11 && !background));
     let windowless_in_app = windowless.clone();
     let creator: eframe::AppCreator<'static> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
@@ -944,11 +958,13 @@ fn main() -> eframe::Result {
                 .build(),
         );
         let shell = ShellInfo::current().backend(if x11 { Backend::X11 } else { Backend::from_env() });
+        let frame = fork_frame(shell.backend);
         let mut spec = InstallSpec::new(shell, Arc::new(SystemWindows))
             .app_id(wordcraft_ui_egui::os_window::app_id())
             .system(SystemReader::start(wake))
             .clipboard(Clipboard::new(SystemClipboard::new().decoder(decode_png)))
-            .placement(placement);
+            .placement(placement)
+            .frame(frame);
         // The runtime and eframe must agree on the root.
         if windowless_in_app.load(std::sync::atomic::Ordering::Relaxed) {
             spec = spec.windowless_root();
@@ -971,12 +987,20 @@ fn main() -> eframe::Result {
         }
         let spool = Spool::new(host.jobs_shared().clone());
         let mut app_services = services(spool.clone(), intake, nightly);
+        app_services.check_updates = updates::hook(&ctx);
+        app_services.load_ui_fonts = Some(ui_fonts::hook(&ctx));
+        #[cfg(target_os = "macos")]
+        {
+            let icon = std::cell::RefCell::new(dock_icon::DockIcon::new());
+            app_services.on_theme = Some(Box::new(move |theme| icon.borrow_mut().update(theme)));
+        }
         if has_user_font_dir {
             let catalog = craft::font_manager::Catalog::global().clone();
             let ctx = ctx.clone();
             app_services.refresh_user_fonts = Some(prefs::user_font_refresh(catalog, move || ctx.request_repaint()));
         }
         let mut app = WordApp::new(session, app_services).with_host(host).with_settings(settings.clone());
+        app.set_launch_mode(if background { wordcraft_ui_egui::LaunchMode::Background } else { wordcraft_ui_egui::LaunchMode::Interactive });
         // Drawn by the processor (WARP, llvmpipe; #2221), animations that follow the system stop.
         if let Some(state) = &cc.wgpu_render_state {
             let info = state.adapter.get_info();
@@ -991,24 +1015,10 @@ fn main() -> eframe::Result {
         if std::env::var("WORDCRAFT_FILE_DIALOG").is_ok_and(|v| v.trim().eq_ignore_ascii_case("builtin")) {
             app = app.with_fallback_chooser(true);
         }
-        if nightly {
-            // The Launcher installs Nightly; Help › Check for Updates says so instead.
-            app.use_launcher_updates();
-        } else {
-            app.set_startup_update_check(true);
-            // After the preferences, so the reason it gives is in the interface language.
-            if updates_unsafe {
-                app.disable_self_update();
-            }
-        }
-        // Language packs from the suite's font store; an Install click is the person's own.
-        // Nightly keeps its own store in the profile, so a pack installed there is not a
-        // change to the stable apps' shared fonts.
-        match launch_profile::current().root() {
-            Some(root) => wordcraft_engine::packs::use_font_store_in(root.join("FontStore"), true),
-            None => {
-                wordcraft_engine::packs::use_font_store(true);
-            }
+        app.use_launcher_updates();
+        // The fork owns its font packs, so uninstalling either app leaves the other intact.
+        if let Some(dir) = settings_dir.as_ref().filter(|_| prefs::enabled()) {
+            wordcraft_engine::packs::use_font_store_in(dir.join("FontStore"), true);
         }
         // The first blank document, like every other: the Normal template's formatting
         // (#4237), on the paper of the region chosen in File › Options, else the system's

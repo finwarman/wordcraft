@@ -44,6 +44,12 @@ impl WordApp {
 /// UI state for `ui.inspect`: preferences, view, windows, open dialogs, canvas geometry, perf.
 pub fn inspect(app: &mut WordApp, ctx: &egui::Context) -> Value {
     let r = ctx.input_for(app.active_viewport(), |i| i.content_rect());
+    let (texture_count, texture_bytes) = {
+        let manager = ctx.tex_manager();
+        let manager = manager.read();
+        (manager.num_allocated(), manager.allocated().fold(0usize, |sum, (_, texture)| sum.saturating_add(texture.bytes_used())))
+    };
+    let (font_pending, font_faces, font_bytes) = app.classic_fonts.metrics();
     let caret = crate::canvas::caret_screen(app).map(|(p, h)| json!({"x": p.x, "y": p.y, "h": h}));
     let rect = |r: egui::Rect| [r.left(), r.top(), r.width(), r.height()];
     // PLAN: assumed `Label::as_str` and `Tone: Debug` (sh.A3 `status_message`, expiry handled there)
@@ -72,6 +78,9 @@ pub fn inspect(app: &mut WordApp, ctx: &egui::Context) -> Value {
         "documents": app.session.documents(),
         "perf": {"frameMs": app.frame_ms, "layoutMs": app.session.layout().ms},
         "agentLink": agent_link(app),
+        "textures": {"count": texture_count, "bytes": texture_bytes},
+        "rasters": app.canvas.raster_stats(),
+        "uiFonts": {"pending": font_pending, "faces": font_faces, "bytes": font_bytes},
     })
 }
 

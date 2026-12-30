@@ -98,7 +98,13 @@ pub(super) fn show(app: &mut WordApp, ui: &mut Ui, compact: bool) -> egui::Rect 
     let ((rect, out, cache), _) = inspect::record(ui, crate::keytips::search_region(), |ui| {
         let mut rect = None;
         if compact {
-            let button = IconButton::new(IconId::new("wordcraft.search")).label(name.clone()).tooltip(TooltipSpec::new(name.clone())).show(ui);
+            let mut control = IconButton::new(IconId::new("wordcraft.search")).label(name.clone()).tooltip(TooltipSpec::new(name.clone()));
+            if crate::fin_theme::palette(commands.ui.theme).is_some() {
+                control = control
+                    .size(craft::theme::ControlSize::Sm)
+                    .variant(craft::theme::Variant::look(craft::theme::Emphasis::Filled, craft::theme::variant::Tone::Neutral));
+            }
+            let button = control.show(ui);
             if button.response.clicked() {
                 open = true;
             }

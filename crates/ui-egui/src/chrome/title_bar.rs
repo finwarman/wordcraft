@@ -7,8 +7,7 @@ use craft::keymap::CommandRef;
 use craft::menu::RibbonMenuRequest;
 use craft::review::ui::Avatar;
 use craft::theme::variant::Tone;
-use craft::theme::{ControlSize, CustomVariant, Emphasis, RadiusStep, Tokens, Variant, VariantLook};
-use craft::ui::buttons::button::ButtonStyleKey;
+use craft::theme::{ControlSize, CustomVariant, Emphasis, Rgba, States, Tokens, Variant, VariantLook};
 use craft::ui::buttons::icon_button::IconButtonStyleKey;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Switch;
@@ -31,6 +30,10 @@ use crate::WordApp;
 
 /// Fills the shell's title slot: the title bar, and what its title and Close report.
 pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, app: &mut WordApp) {
+    if crate::fin_theme::palette(app.ui.theme).is_some() {
+        super::fin_caption::show(ui, app);
+        return;
+    }
     let title = if app.has_document() {
         let state = if app.session.dirty {
             tl!("Edited")
@@ -146,6 +149,9 @@ fn quick_access(app: &mut WordApp, ui: &mut Ui) -> Option<egui::Rect> {
             // Tool glyphs: the old toolbar drew its icons at the standard icon side, not a small glyph.
             let mut button =
                 IconButton::command(crate::icons::for_command(id), CommandRef::new(id.as_str())).glyphs(GlyphRole::Tool).enabled(enabled);
+            if crate::fin_theme::palette(app.ui.theme).is_some() {
+                button = button.variant(Variant::Custom(CAPTION_ICON));
+            }
             if id == "edit.undo" {
                 button = button.tooltip(TooltipSpec::new(crate::i18n::prefixed("Undo", app.session.undo_label().unwrap_or(""))));
             }
@@ -171,7 +177,11 @@ const UNDO_ROWS_SHOWN: u16 = 8;
 /// undoes, or Cancel while none is marked (#1903). Returns the arrow's rect.
 fn undo_arrow(app: &mut WordApp, ui: &mut Ui, enabled: bool) -> egui::Rect {
     // The small filled triangle of the old toolbar.
-    let out = IconButton::new(IconSpec::glyph(&crate::ribbon::common::MENU_ARROW)).label(tl!("Undo History").to_string()).enabled(enabled).show(ui);
+    let mut button = IconButton::new(IconSpec::glyph(&crate::ribbon::common::MENU_ARROW)).label(tl!("Undo History").to_string()).enabled(enabled);
+    if crate::fin_theme::palette(app.ui.theme).is_some() {
+        button = button.variant(Variant::Custom(CAPTION_ICON));
+    }
+    let out = button.show(ui);
     let mut open = app.chrome.undo;
     if out.response.clicked() {
         open = !open;
@@ -231,8 +241,11 @@ fn undo_arrow(app: &mut WordApp, ui: &mut Ui, enabled: bool) -> egui::Rect {
 
 /// The menu button (…): common commands to show or hide, More Commands…, and Hide. Returns the button's rect.
 fn qat_menu(app: &mut WordApp, ui: &mut Ui) -> egui::Rect {
-    let out =
-        IconButton::new(IconId::new("wordcraft.more")).label(tl!("Customize Quick Access Toolbar").to_string()).glyphs(GlyphRole::Tool).show(ui);
+    let mut button = IconButton::new(IconId::new("wordcraft.more")).label(tl!("Customize Quick Access Toolbar").to_string()).glyphs(GlyphRole::Tool);
+    if crate::fin_theme::palette(app.ui.theme).is_some() {
+        button = button.variant(Variant::Custom(CAPTION_ICON));
+    }
+    let out = button.show(ui);
     // No `open` binding: with one the framework leaves the opening to the app, without it the opener opens the menu.
     Menu::new(tl!("Customize Quick Access Toolbar").to_string()).opened_by(&out.response, Trigger::Click).show(ui, |ui, _| {
         MenuItem::heading(tl!("Customize Quick Access Toolbar").to_string()).show(ui);
@@ -258,45 +271,8 @@ fn qat_menu(app: &mut WordApp, ui: &mut Ui) -> egui::Rect {
     out.response.rect
 }
 
-/// Solid accent pill look for the full title bar Discord button (#656, #7311).
-fn discord_pill_look(tokens: &Tokens) -> VariantLook {
-    VariantLook::of(Emphasis::Solid, Tone::Accent, tokens).radius(RadiusStep::Pill)
-}
-
-/// Solid accent look for the compact icon-only Discord button when the title bar narrows (#5886, #7311).
-fn discord_icon_look(tokens: &Tokens) -> VariantLook {
-    VariantLook::of(Emphasis::Solid, Tone::Accent, tokens)
-}
-
-const DISCORD_PILL: CustomVariant = CustomVariant::new::<ButtonStyleKey>("wordcraft.discord-pill", discord_pill_look);
-const DISCORD_ICON: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("wordcraft.discord-icon", discord_icon_look);
-
-/// Search, the community button and the account, at the end of the bar; returns the rect they took. In a narrow
-/// window they give way by `step` (#5886, as the old bar's fit): at 1 the Discord button drops its label, at 2 the
-/// search shows its magnifier alone as well.
 fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {
     let mut rects = vec![super::search::show(app, ui, step >= 2)];
-    if app.ui.show_discord {
-        let tip = TooltipSpec::new(tl!("Join the ArtCraft community on Discord").to_string());
-        let clicked = if step >= 1 {
-            let out = IconButton::new(IconId::new("discordPill"))
-                .label(tl!("Discord").to_string())
-                .variant(Variant::Custom(DISCORD_ICON))
-                .glyphs(GlyphRole::Tool)
-                .tooltip(tip)
-                .show(ui);
-            rects.push(out.response.rect);
-            out.response.clicked()
-        } else {
-            let out =
-                Button::new(tl!("Discord").to_string()).icon(IconId::new("discordPill")).variant(Variant::Custom(DISCORD_PILL)).tooltip(tip).show(ui);
-            rects.push(out.response.rect);
-            out.clicked()
-        };
-        if clicked {
-            let _ = app.run("ui.discord", json!({}));
-        }
-    }
     let initials: String = app.session.user_initials().chars().take(2).collect();
     let out = Avatar::new(app.session.author.clone())
         .initials(initials)
@@ -309,3 +285,26 @@ fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {
     rects.push(out.response.rect);
     super::union(rects)
 }
+
+pub(super) fn classic_leading(app: &mut WordApp, ui: &mut Ui) -> Option<egui::Rect> {
+    let palette = crate::fin_theme::palette(app.ui.theme)?;
+    // The switch keeps framework semantics; its neutral backing gives the label full contrast.
+    let switch = egui::Frame::new()
+        .fill(crate::fin_theme::color(palette.face))
+        .stroke(egui::Stroke::new(1.0, crate::fin_theme::color(palette.dark)))
+        .corner_radius(0.0)
+        .inner_margin(egui::Margin::symmetric(3, 0))
+        .show(ui, |ui| autosave(app, ui))
+        .response
+        .rect;
+    let toolbar = if app.ui.quick_access_toolbar { quick_access(app, ui) } else { None };
+    super::union([Some(switch), toolbar].into_iter().flatten())
+}
+
+fn caption_icon(tokens: &Tokens) -> VariantLook {
+    let mut look = VariantLook::of(Emphasis::Ghost, Tone::Neutral, tokens);
+    look.text = States::new(Rgba::WHITE, tokens.color.text.normal, tokens.color.text.normal, Rgba::rgb(210, 210, 210));
+    look.muted = look.text;
+    look
+}
+const CAPTION_ICON: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("fin.caption-icon", caption_icon);

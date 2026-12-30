@@ -75,11 +75,18 @@ fn main() {
     harness.input_mut().max_texture_side = Some(8192);
     // PLAN(app-hub): craft-ui `testing` feature and craft-automation in dev-dependencies
     // PLAN(shell-w11): assumed `wordcraft_ui_egui::ui_fonts` and `i18n::Lang::EN`
-    if let Err(error) = craft::ui::shell::embed::install(
-        &harness.ctx,
-        craft::ui::testing::install_spec(),
-        &wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN),
-    ) {
+    let mut install = craft::ui::testing::install_spec();
+    if lines.first().is_some_and(|line| line.get("integratedFrame").and_then(serde_json::Value::as_bool) == Some(true)) {
+        use craft::ui::shell::{Caption, CaptionFamily, Captions, Frame};
+        use craft::window::policy::{Decision, Desktop, DesktopKind};
+        let layout = craft::window::Layout { left: vec![], right: vec![Caption::Minimize, Caption::Maximize, Caption::Close] };
+        install = install.frame(Decision {
+            frame: Frame::Integrated(Captions { family: CaptionFamily::Windows, layout }),
+            overridden: None,
+            desktop: Desktop { kind: DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None },
+        });
+    }
+    if let Err(error) = craft::ui::shell::embed::install(&harness.ctx, install, &wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN)) {
         eprintln!("installing the UI runtime failed: {error:?}");
         std::process::exit(1);
     }

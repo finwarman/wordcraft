@@ -10,19 +10,23 @@ use craft::ui::runtime::env::Scale;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum Appearance {
+    #[default]
+    Classic,
+    Pink,
     Light,
     Dark,
-    #[default]
     System,
 }
 
 impl Appearance {
     /// In menu order.
-    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+    pub const ALL: [Appearance; 5] = [Appearance::Classic, Appearance::Pink, Appearance::System, Appearance::Light, Appearance::Dark];
 
     /// The value used in `ui.json` and by the `ui.theme` command.
     pub fn code(self) -> &'static str {
         match self {
+            Appearance::Classic => "classic",
+            Appearance::Pink => "pink",
             Appearance::Light => "light",
             Appearance::Dark => "dark",
             Appearance::System => "system",
@@ -36,6 +40,8 @@ impl Appearance {
     /// The English label (translated with `tl!` where shown).
     pub fn label(self) -> &'static str {
         match self {
+            Appearance::Classic => "Classic",
+            Appearance::Pink => "Pink",
             Appearance::Light => "Light",
             Appearance::Dark => "Dark",
             Appearance::System => "Use system setting",
@@ -46,7 +52,7 @@ impl Appearance {
     /// native window keeps its own appearance.
     pub fn mode(self) -> ModeChoice {
         match self {
-            Appearance::Light => ModeChoice::Light,
+            Appearance::Classic | Appearance::Pink | Appearance::Light => ModeChoice::Light,
             Appearance::Dark => ModeChoice::Dark,
             Appearance::System => ModeChoice::System,
         }
@@ -264,3 +270,6 @@ impl From<Animations> for String {
 mod legacy;
 #[allow(unused_imports)]
 pub use legacy::*;
+
+/// Host-owned installed-font lookup, started once and bounded by the UI.
+pub type UiFontHook = Box<dyn FnOnce() -> std::sync::mpsc::Receiver<Vec<std::sync::Arc<wordcraft_fonts::FontFace>>>>;

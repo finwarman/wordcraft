@@ -18,6 +18,7 @@ use crate::{Status, WordApp, backstage, canvas, chrome, colors, dialogs, file_di
 /// A window's state while another window is drawn. Fields mirror their namesakes in [`WordApp`]
 /// and, for the ribbon tab and Backstage, in [`Prefs`].
 pub(crate) struct WindowUi {
+    pub(crate) cursor_trail: crate::cursor_trail::Trail,
     pub(crate) canvas: canvas::CanvasState,
     pub(crate) restrict: crate::restrict_pane::RestrictPane,
     pub(crate) spelling_review: Option<crate::proofing_pane::SpellingForm>,
@@ -79,6 +80,7 @@ impl WindowUi {
     pub(crate) fn new(document: u64) -> WindowUi {
         let Prefs { tab, backstage, backstage_page, nav_collapsed, .. } = Prefs::default();
         WindowUi {
+            cursor_trail: Default::default(),
             canvas: Default::default(),
             restrict: Default::default(),
             spelling_review: None,
@@ -146,6 +148,9 @@ impl WordApp {
     pub(crate) fn swap_window(&mut self, w: &mut WindowUi) {
         let WordApp {
             // App-wide.
+            notified_theme: _,
+            classic_fonts: _,
+            background_ui: _,
             // A close operation walks every window's documents, so it outlives a window swap.
             closing: _,
             session: _,
@@ -212,6 +217,7 @@ impl WordApp {
             read_from: _,
             parked: _,
             // Per window.
+            cursor_trail,
             ui,
             canvas,
             restrict,
@@ -270,6 +276,7 @@ impl WordApp {
             interface_size: _,
             legacy_interface_size: _,
             animations: _,
+            cursor_sparkles: _,
             legacy_dark: _,
             nav_tab: _,
             display_server: _,
@@ -318,6 +325,7 @@ impl WordApp {
             nav_collapsed,
         } = ui;
         swap_fields!(w:
+            cursor_trail,
             canvas,
             restrict,
             spelling_review,

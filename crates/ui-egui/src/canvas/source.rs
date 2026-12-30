@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use craft::behavior::kurbo::Size;
 use craft::pages::ui::PageSource;
-use craft::ui::primitives::textures::{LoadedPicture, MAX_TEXTURE, Revision, ThumbRender, ThumbRequest, ThumbSource};
+use craft::ui::primitives::textures::{LoadedPicture, MAX_TEXTURE, Priority, Revision, ThumbRender, ThumbRequest, ThumbSource};
 use wordcraft_doc::{Document, Pos};
 use wordcraft_layout::DocLayout;
 
@@ -23,10 +23,13 @@ fn dim(v: f32, cap: f32) -> f64 {
 /// The pages of one pass's layout. It owns what it reads (the page view holds it while the body edits the app), so
 /// the document is a copy taken for the pass: its blocks, styles and numbering are shared, not duplicated.
 pub(super) struct WordPages {
+    document_id: u64,
+    document_rev: u64,
     doc: Arc<Document>,
     layout: Arc<DocLayout>,
     keys: RefCell<PageKeys>,
     view: u64,
+    display_key: u64,
     options: wordcraft_render::RenderOptions,
     /// The page a drag took an object off, and the object: rendered without it.
     hidden: Option<(usize, Pos)>,
@@ -73,10 +76,11 @@ impl WordPages {
     ) -> Self {
         let view_scale = view_scale.filter(|scale| scale.is_finite() && *scale > 0.0);
         let placed = if view_scale.is_some() { app.canvas.settled_pages.clone() } else { Vec::new() };
+        let display_key = view_key(app, dim_body, hidden.as_ref().map(|(_, p)| p));
         let view = {
             // A picture rasterised for another zoom is not this zoom's, even where the side asked for is the same.
             let mut h = DefaultHasher::new();
-            (view_key(app, dim_body, hidden.as_ref().map(|(_, p)| p)), view_scale.map(f32::to_bits)).hash(&mut h);
+            (display_key, view_scale.map(f32::to_bits)).hash(&mut h);
             h.finish()
         };
         let (smoothing, screen_text) = (app.session.prefs.text_smoothing, crate::screen_text::current());
@@ -95,12 +99,41 @@ impl WordPages {
             }
         };
         let keys = RefCell::new(std::mem::take(&mut app.canvas.page_keys));
-        WordPages { doc, layout: layout.clone(), keys, view, options, hidden, view_scale, placed, smoothing, screen_text, caret_page }
+        WordPages {
+            document_id: app.session.document_id(),
+            document_rev: app.session.rev(),
+            doc,
+            layout: layout.clone(),
+            keys,
+            view,
+            display_key,
+            options,
+            hidden,
+            view_scale,
+            placed,
+            smoothing,
+            screen_text,
+            caret_page,
+        }
     }
 
     /// The pass's document snapshot, shared with the accessibility describer so the pass holds one copy.
     pub(super) fn doc(&self) -> Arc<Document> {
         Arc::clone(&self.doc)
+    }
+
+    pub(super) fn document_id(&self) -> u64 {
+        self.document_id
+    }
+
+    pub(super) fn crop_display(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        (self.document_id, self.document_rev, self.display_key).hash(&mut h);
+        h.finish()
+    }
+
+    pub(super) fn crop_content(&self, page: usize) -> u64 {
+        page_shows(&mut self.keys.borrow_mut(), &self.layout, page, self.display_key)
     }
 
     /// The page fingerprints, to put back into the canvas state.
@@ -124,6 +157,40 @@ pub(super) struct RasterPlan {
 }
 
 impl WordPages {
+    pub(super) fn crop_revision(&self, page: usize, scale: f32, region: wordcraft_render::PixelRegion, ppp: f32) -> Revision {
+        let mut h = DefaultHasher::new();
+        self.crop_content(page).hash(&mut h);
+        // Pointer-based page hashes must not outlive the document revision they described.
+        (self.document_rev, scale.to_bits(), region, ppp.to_bits()).hash(&mut h);
+        Revision::new(h.finish())
+    }
+
+    pub(super) fn render_crop(&self, index: usize, scale: f32, region: wordcraft_render::PixelRegion, ppp: f32, priority: Priority) -> ThumbRender {
+        let (doc, layout) = (Arc::clone(&self.doc), Arc::clone(&self.layout));
+        let mut options = self.options.clone();
+        options.display.hide_object = self.hidden.as_ref().filter(|(hidden, _)| *hidden == index).map(|(_, pos)| pos.clone());
+        options.lcd = lcd_for(self.smoothing, self.screen_text.subpixel, self.screen_text.stripes, ppp);
+        let draw = move || {
+            let page = layout.pages.get(index)?;
+            let img = wordcraft_render::render_pixels(&doc, page, scale, region, &options);
+            Some(egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels))
+        };
+        let pixels = u64::from(region.size[0]) * u64::from(region.size[1]);
+        if priority == Priority::VISIBLE && self.caret_page == Some(index) && pixels as f32 <= SYNC_PIXELS {
+            return draw().map_or(ThumbRender::Blank, ThumbRender::Ready);
+        }
+        ThumbRender::Later(Box::new(move |cancel| {
+            if cancel.is_cancelled() {
+                return Ok(LoadedPicture::Blank);
+            }
+            let image = draw();
+            if cancel.is_cancelled() {
+                return Ok(LoadedPicture::Blank);
+            }
+            Ok(image.map_or(LoadedPicture::Blank, LoadedPicture::Image))
+        }))
+    }
+
     /// What of page `index` a picture for `request` shows and how large it is made: whether it is the whole page,
     /// the area in document points, the pixels per point, and the picture's size in pixels where it is made to
     /// fill its place exactly. `None` for a page the layout doesn't have.

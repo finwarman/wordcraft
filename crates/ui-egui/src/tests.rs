@@ -2235,15 +2235,14 @@ fn title_and_account_buttons_work() {
         (Role::Button, "Redo"),
         (Role::Button, "Undo History"),
         (Role::Button, "Customize Quick Access Toolbar"),
-        (Role::Button, "Document1 \u{2014} Not saved"),
-        (Role::Button, "Discord"),
-        (Role::Button, "WordCraft User"),
+        (Role::Button, "Document1 - Not saved"),
+        (Role::Button, "User profile"),
     ] {
         assert!(h.query_by_role_and_label(role, label).is_some(), "title bar missing {role:?} {label:?}");
     }
     assert!(h.query_by_label("Search commands and help").is_some(), "title bar missing Search commands and help");
 
-    h.get_by_role_and_label(Role::Button, "Document1 \u{2014} Not saved").click();
+    h.get_by_role_and_label(Role::Button, "Document1 - Not saved").click();
     h.step();
     let id = craft::ui::dialog::dialog_id("renameDocument");
     assert!(h.state().dialog_host.open_dialogs().iter().any(|d| d.id == id), "renameDocument dialog is open");
@@ -2253,7 +2252,7 @@ fn title_and_account_buttons_work() {
     assert!(h.state().session.file_name.is_none());
     assert!(!h.state().session.dirty);
 
-    h.get_by_role_and_label(Role::Button, "Document1 \u{2014} Not saved").click();
+    h.get_by_role_and_label(Role::Button, "Document1 - Not saved").click();
     h.step();
     assert!(h.state().dialog_host.open_dialogs().iter().any(|d| d.id == id), "renameDocument dialog is open");
     h.event(egui::Event::Key {
@@ -2277,7 +2276,7 @@ fn title_and_account_buttons_work() {
     let long_name = "Notes ".repeat(25);
     h.state_mut().run("file.rename", json!({"name": long_name})).unwrap();
     h.step();
-    h.get_by_role_and_label(Role::Button, &format!("{} \u{2014} Not saved", long_name.trim())).click();
+    h.get_by_role_and_label(Role::Button, &format!("{} - Not saved", long_name.trim())).click();
     h.step();
     assert!(h.state().dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("renameDocument")));
     h.event(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
@@ -2285,7 +2284,7 @@ fn title_and_account_buttons_work() {
     assert!(h.state().dialog_host.open_dialogs().is_empty());
     assert_eq!(h.state().title_stem(), long_name.trim());
 
-    h.get_by_role_and_label(Role::Button, "WordCraft User").click();
+    h.get_by_role_and_label(Role::Button, "User profile").click();
     h.run_steps(2);
     assert!(h.state().ui.backstage);
     assert_eq!(h.state().ui.backstage_page, "options");
@@ -2309,7 +2308,7 @@ fn rename_document_copy_populates_clipboard_on_macos() {
     };
     let mut h = crate::test_harness::builder_with(spec).with_size(egui::vec2(1440.0, 900.0)).build_eframe(|_| app());
     h.run_steps(2);
-    h.get_by_role_and_label(Role::Button, "Document1 \u{2014} Not saved").click();
+    h.get_by_role_and_label(Role::Button, "Document1 - Not saved").click();
     h.step();
     let id = craft::ui::dialog::dialog_id("renameDocument");
     assert!(h.state().dialog_host.open_dialogs().iter().any(|d| d.id == id), "renameDocument dialog is open");
@@ -2459,7 +2458,7 @@ fn the_default_app_button_shows_only_with_the_hosts_hook() {
         let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|_| a);
         h.run_steps(4);
         assert!(
-            h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Show the community button in the title bar").is_some(),
+            h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Show the mini toolbar when text is selected").is_some(),
             "hook {hook}: the Options page rendered"
         );
         assert_eq!(h.query_all_by_label_contains(LABEL).count(), hook as usize, "hook {hook}: one caption on the button");

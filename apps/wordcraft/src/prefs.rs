@@ -344,6 +344,35 @@ mod tests {
         open_in(Some(dir.to_path_buf()), &mut Store::in_memory()).0
     }
 
+    #[test]
+    fn migration_keeps_saved_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = br#"{"theme":"pink","cursorSparkles":true,"recent":["/documents/report.docx"],"dictionary":["zqxfork"]}"#;
+        let recovery = dir.path().join("recovery");
+        std::fs::create_dir(&recovery).unwrap();
+        std::fs::write(recovery.join("unsaved.docx"), b"recoverable document").unwrap();
+        std::fs::write(dir.path().join("Normal.dotx"), b"personal template").unwrap();
+        std::fs::write(dir.path().join("ui.json"), legacy).unwrap();
+
+        let (settings, report) = open_in(Some(dir.path().to_path_buf()), &mut Store::in_memory());
+        assert!(matches!(report.source, Source::Legacy(_)));
+        let original = settings.lock().get().clone();
+        assert_eq!(original.theme, wordcraft_ui_egui::theme::Appearance::Pink);
+        assert!(original.cursor_sparkles);
+        assert!(original.recent.contains(&"/documents/report.docx".to_string()));
+        settings.lock().flush().unwrap();
+        drop(settings);
+
+        let migrated = reloaded(dir.path());
+        assert_eq!(migrated.theme, original.theme);
+        assert_eq!(migrated.cursor_sparkles, original.cursor_sparkles);
+        assert_eq!(migrated.recent, original.recent);
+        assert_eq!(migrated.dictionary, original.dictionary);
+        assert_eq!(std::fs::read(dir.path().join("ui.json")).unwrap(), legacy);
+        assert_eq!(std::fs::read(recovery.join("unsaved.docx")).unwrap(), b"recoverable document");
+        assert_eq!(std::fs::read(dir.path().join("Normal.dotx")).unwrap(), b"personal template");
+    }
+
     /// The settings the next process loads from `dir`.
     fn reloaded(dir: &Path) -> Prefs {
         process(dir).lock().get().clone()

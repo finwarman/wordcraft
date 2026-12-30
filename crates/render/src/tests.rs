@@ -5,6 +5,34 @@ use wordcraft_layout::{LayoutCache, LayoutOptions, layout};
 
 mod color_glyphs;
 
+#[test]
+fn pixel_crop_keeps_page_grid() {
+    let doc = Document::from_text(&"Viewport text, punctuation and numbers 123.\n".repeat(18));
+    let laid = layout(&doc, &mut LayoutCache::new(), &LayoutOptions::default());
+    for scale in [1.0, 1.333, 3.5] {
+        let options = RenderOptions::default();
+        let full = render_page(&doc, &laid.pages[0], scale, &options);
+        let region = PixelRegion { origin: [137, 259], size: [371, 223] };
+        let crop = render_pixels(&doc, &laid.pages[0], scale, region, &options);
+        assert_eq!([crop.width, crop.height], region.size);
+        let mut max_delta = 0;
+        let mut total_delta = 0u64;
+        for y in 0..crop.height {
+            for x in 0..crop.width {
+                let expected = full.pixel(x + region.origin[0], y + region.origin[1]);
+                for (actual, expected) in crop.pixel(x, y).into_iter().zip(expected) {
+                    let delta = actual.abs_diff(expected);
+                    max_delta = max_delta.max(delta);
+                    total_delta += u64::from(delta);
+                }
+            }
+        }
+        // Translating CPU raster edges can change their rounding by one colour level.
+        assert!(max_delta <= 2, "{scale}: max delta {max_delta}, total {total_delta}");
+        assert!(total_delta as f64 / f64::from(crop.width * crop.height * 4) < 0.02);
+    }
+}
+
 /// The first and last pixel rows with ink in a black-on-white [`render_text_line`] raster.
 fn ink_rows(img: &Rendered) -> Option<(usize, usize)> {
     let w = img.width as usize * 4;

@@ -36,7 +36,7 @@ pub(crate) use control::bind_agent_roots;
 /// start screen's brand title, which WordCraft does not show.
 static APP_SIZES: std::sync::LazyLock<std::sync::Arc<craft::theme::AppSizes>> = std::sync::LazyLock::new(|| {
     use craft::theme::SizeValue;
-    let all = [("typography.display.size", 26.0), ("typography.display.line_height", 32.0)]
+    let all = [("typography.display.size", 26.0), ("typography.display.line_height", 32.0), ("size.bar.title", crate::theme_shared::CAPTION_HEIGHT)]
         .into_iter()
         .map(|(path, value)| (path.to_owned(), SizeValue::Number(value)))
         .collect();
@@ -46,7 +46,10 @@ static APP_SIZES: std::sync::LazyLock<std::sync::Arc<craft::theme::AppSizes>> = 
 impl WordApp {
     /// Creates the app: adopts the system locale, then initializes the document session, UI state,
     /// services, printing, canvas, dialogs, previews and font tracking.
-    pub fn new(session: Session, services: Services) -> Self {
+    pub fn new(mut session: Session, services: Services) -> Self {
+        if session.ribbon == wordcraft_engine::RibbonLayout::default() {
+            session.ribbon = super::prefs::Prefs::default().ribbon;
+        }
         // The app's own icons (ribbon, menus) sit beside the framework's catalog; registering twice is a no-op.
         crate::icons::register();
         // Numeral › System follows the system locale, found here rather than in layout.
@@ -55,6 +58,7 @@ impl WordApp {
         }
         // What the window shows starts as a new window's.
         let window_ui::WindowUi {
+            cursor_trail,
             canvas,
             restrict,
             spelling_review,
@@ -124,6 +128,10 @@ impl WordApp {
             print_feedback_seen: None,
             print_gen: 0,
             updates_rt: updates_ui::Runtime::default(),
+            notified_theme: None,
+            classic_fonts: Default::default(),
+            background_ui: false,
+            cursor_trail,
             font_notice_seen: Vec::new(),
             font_notices: false,
             packs_rt: Default::default(),
@@ -216,6 +224,11 @@ impl WordApp {
         self.host.files().browser_saves()
     }
 
+    /// Suppresses desktop activation for isolated native QA.
+    pub fn set_launch_mode(&mut self, mode: crate::LaunchMode) {
+        self.background_ui = mode == crate::LaunchMode::Background;
+    }
+
     /// This frame's root values: the wheel speed, the Alt-code pages, the interface mode,
     /// motion, scale, direction and the component set (WordCraft takes the productivity set). Built from the saved settings every frame, so a change
     /// applies at once.
@@ -239,6 +252,9 @@ impl WordApp {
             .wheel_speed(WheelSpeed::new(line, point))
             .alt_code_pages(AltCodePages::new(ansi, oem))
             .set(ComponentSet::Productivity);
+        if let Some(theme) = crate::fin_theme::definition(self.ui.theme) {
+            env = env.library_theme(theme);
+        }
         env.motion = self.ui.animations.motion_drawn(self.software_drawing);
         env.sizes = std::sync::Arc::clone(&APP_SIZES);
         // Windows can show its own I-beam white over a light field (#7757, #8983); other platforms ignore this.
@@ -355,6 +371,14 @@ impl WordApp {
     /// Per-frame logic before layout: background work, the control channel, file results. A frame
     /// that plays input an agent sent runs inside the agent's folders ([`crate::agents`]).
     pub fn logic(&mut self, ctx: &egui::Context) {
+        self.classic_fonts.poll(&mut self.services.load_ui_fonts, ctx, &self.ui.language);
+        if self.notified_theme != Some(self.ui.theme) {
+            self.notified_theme = Some(self.ui.theme);
+            ctx.all_styles_mut(|s| s.interaction.tooltip_delay = crate::theme_shared::TOOLTIP_DELAY_MS / 1000.0);
+            if let Some(changed) = &self.services.on_theme {
+                changed(self.ui.theme);
+            }
+        }
         let roots = self.frame_roots(ctx);
         self.pass_roots = roots.clone();
         wordcraft_engine::file_access::confine(roots.as_ref(), || self.frame_logic(ctx));
@@ -517,6 +541,19 @@ impl WordApp {
             self.frame_ms = monotonic_ms() - t0;
             // Typing and formatting land here, after `logic` has reported.
             self.report_dirty();
+        }
+        if !moved(self) {
+            let mode = if self.ui.cursor_sparkles
+                && !self.background_ui
+                && WindowHost::of(&ctx).visible()
+                && self.animations_on()
+                && self.system_animations()
+            {
+                crate::cursor_trail::TrailMode::Enabled
+            } else {
+                crate::cursor_trail::TrailMode::Suppressed
+            };
+            self.cursor_trail.show(&ctx, mode, self.ui.theme);
         }
         // The synthetic step this frame took is done even when drawing ended early.
         self.control_ui(&ctx);

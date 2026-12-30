@@ -284,7 +284,7 @@ impl<'a> Exempt<'a> {
     /// names and fixed tokens.
     fn allows(&self, app: &WordApp, text: &str) -> bool {
         let plain = unmarked(text);
-        let plain = plain.trim().trim_end_matches(" —").trim();
+        let plain = plain.trim().trim_end_matches(" —").trim_end_matches(" -").trim();
         // A chord is `Ctrl+Shift+K` or, on macOS, the modifiers' symbols run into the key (`⌥⌘Space`, `⇧⌘K`).
         let chord = |s: &str| {
             let key = |k: &str| matches!(k, "Ctrl" | "Shift" | "Alt" | "Cmd" | "Esc" | "Tab" | "Enter" | "Space") || k.chars().count() <= 3;

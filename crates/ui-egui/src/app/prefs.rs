@@ -32,6 +32,7 @@ impl WordApp {
     pub fn apply_prefs(&mut self, ui: Prefs) {
         self.ui = ui;
         self.ui.backstage = false;
+        self.ui.show_discord = false;
         // Word opens on Home every launch, so the tab the settings hold is not restored. Going File
         // and back to the editor within the run still returns to the tab that was showing.
         self.ui.tab = DEFAULT_TAB.into();

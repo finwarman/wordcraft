@@ -47,6 +47,7 @@ mod input;
 mod links;
 mod navigation;
 mod pages;
+mod raster;
 mod reading;
 mod reading_metrics;
 mod revision_tip;
@@ -125,6 +126,7 @@ pub struct CanvasState {
     pub(crate) settled_pages: Vec<(usize, Rect)>,
     /// How many page pictures the page view kept resident after the last pass (S-L352).
     pub(crate) resident_pictures: usize,
+    raster_lease: Option<raster::RasterLease>,
     /// The caret's glide and blink.
     pub(crate) glide: crate::caret_glide::CaretGlide,
     /// The comment selection and drafts, shared by the Comments pane and the balloons.
@@ -309,6 +311,16 @@ struct LayoutPreview {
 }
 
 impl CanvasState {
+    /// Release screen pictures and cancel their queued work when no document canvas shows.
+    pub(crate) fn clear_rasters(&mut self) {
+        self.raster_lease = None;
+        self.resident_pictures = 0;
+    }
+
+    pub(crate) fn raster_stats(&self) -> serde_json::Value {
+        self.raster_lease.as_ref().map_or_else(|| json!({"entries": 0, "bytes": 0, "regions": []}), raster::inspect)
+    }
+
     fn shown_preview(&self) -> Option<&PreviewPage> {
         self.layout_preview.as_ref()?.shown.as_ref()
     }
@@ -474,6 +486,7 @@ impl Default for CanvasState {
             focus_after_pass: None,
             settled_pages: Vec::new(),
             resident_pictures: 0,
+            raster_lease: None,
             glide: crate::caret_glide::CaretGlide::default(),
             comments: Default::default(),
             comment_draft_id: None,
@@ -837,6 +850,7 @@ fn paper_color(app: &WordApp) -> Color32 {
 
 /// Read Mode: the reading columns, with the page-turn row under them.
 fn show_reading(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rect, metrics: &ReadingMetrics) {
+    app.canvas.clear_rasters();
     let zoom = app.session.view.read_zoom.clamp(0.75, 1.5);
     let paper = DataColor::new(paper_color(app));
     let columns = Rect::from_min_max(full.min, pos2(full.max.x, (full.max.y - metrics.nav_bar).max(full.min.y)));
@@ -934,6 +948,9 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
         LayoutOptions { markup: f64::from(markup_width(app)), min_columns: if app.session.view.multi_page { 2 } else { 1 }, ..LayoutOptions::WORD };
     let paper = DataColor::new(paper_color(app));
     let source = source::WordPages::new(app, layout, dim_body, hidden, Some(scale as f32), caret.as_ref().map(|c| c.page));
+    let geometry_source = raster::GeometryPages(&source);
+    let raster_id = ui.scope_id().with("viewport-page-rasters");
+    let mut resident_rasters = 0;
     // The describer owns its snapshot, as the source does, so the page view can hold it while the body edits the app.
     let described = preview_sel(app).unwrap_or(app.session.sel_ends()).clone();
     let describer = crate::a11y::DocumentDescriber::new(source.doc(), layout.clone(), (described.anchor.clone(), described.focus.clone()));
@@ -955,7 +972,7 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
         .filter(|(_, id)| !crate::app::command_board::command_enabled(app, id))
         .fold(EditSet::NONE, |set, (command, _)| set.with(command));
     let animations = app.animations_on();
-    let out = PageView::new(tl!("Document"), &source, &mut state, paper)
+    let out = PageView::new(tl!("Document"), &geometry_source, &mut state, paper)
         .options(options)
         // Hide White Space cuts each page to its text area: without the bodies the pages show whole.
         .bodies(&bodies)
@@ -970,6 +987,7 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
         .show(ui, |ui, body| {
             body_rect = body.rect;
             body_view = Some(body.view);
+            resident_rasters = raster::show(ui, body, &source, raster_id, &mut app.canvas.raster_lease);
             // Canvas controls take their presses first, then the tool host runs, then the caret shows over them.
             TextMarks::over(body.pages).areas(&areas).show_at(ui, body.rect);
             comment_mark::show(app, ui, layout, body);
@@ -1148,7 +1166,7 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
         }
         app.canvas.shown =
             ShownPages { rect: body_rect, pages: out.pages.clone(), laid: laid_rects(&out), view: view_rect, canvas: Some(out.canvas.response.id) };
-        app.canvas.resident_pictures = out.resident_pictures();
+        app.canvas.resident_pictures = resident_rasters;
     }
     // A window's page has the keyboard from its first pass (production's `want_focus` started on), so typing lands
     // without a click; a modal dialog keeps the keyboard until it closes.

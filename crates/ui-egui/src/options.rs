@@ -254,7 +254,6 @@ impl<'a> OptionsModel<'a> {
                 ("general.textSmoothing", Choice(id_of(&prefs.text_smoothing))),
                 ("general.miniToolbar", Bool(ui.mini_toolbar)),
                 ("general.darkPage", Bool(view.dark_mode)),
-                ("general.showCommunity", Bool(ui.show_discord)),
                 ("general.fontDownloadNotice", Bool(ui.font_download_notice)),
                 ("general.startScreen", Bool(ui.start_screen)),
                 ("general.initials", Text(String::new())),
@@ -287,6 +286,7 @@ impl<'a> OptionsModel<'a> {
             "language" => vec![("language.interface", Choice(crate::i18n::AUTO.to_string())), ("language.dictionariesFolder", Text(String::new()))],
             "accessibility" => vec![
                 ("accessibility.animations", Choice(ui.animations.code().to_string())),
+                ("accessibility.cursorSparkles", Bool(ui.cursor_sparkles)),
                 ("accessibility.readAloudSpeed", Float(f64::from(default_of(&self.app.session.read_aloud).rate()))),
                 ("accessibility.skipCitations", Bool(default_of(&self.app.session.read_aloud).skip_citations)),
             ],
@@ -354,7 +354,7 @@ impl PreferencesModel for OptionsModel<'_> {
                         b("general.miniToolbar", tl!("Show the mini toolbar when text is selected"), app.ui.mini_toolbar),
                         b("general.darkPage", tl!("Dark page (white text on black)"), app.session.view.dark_mode)
                             .help(tl!("Show documents with their colours inverted, like View › Switch Modes. Saving, printing and PDFs are unchanged.")),
-                        b("general.showCommunity", tl!("Show the community button in the title bar"), app.ui.show_discord),
+
                         b(
                             "general.fontDownloadNotice",
                             tl!("Tell me when a document's missing fonts can be downloaded"),
@@ -548,7 +548,10 @@ impl PreferencesModel for OptionsModel<'_> {
             "accessibility",
             tl!("Accessibility"),
             vec![
-                GroupSpec::new(Some(tl!("Visual effects")), vec![animations]),
+                GroupSpec::new(
+                    Some(tl!("Visual effects")),
+                    vec![animations, b("accessibility.cursorSparkles", tl!("Cursor sparkles (off with reduced motion)"), app.ui.cursor_sparkles)],
+                ),
                 GroupSpec::new(
                     Some(tl!("Read Aloud")),
                     vec![
@@ -667,7 +670,7 @@ impl PreferencesModel for OptionsModel<'_> {
             ("general.paperColor", Choice(c)) => self.run("view.paperColor", json!({"value": c})),
             ("general.textSmoothing", Choice(c)) => self.run("view.textSmoothing", json!({"value": c})),
             ("general.miniToolbar", Bool(v)) => self.app.ui.mini_toolbar = v,
-            ("general.showCommunity", Bool(v)) => self.app.ui.show_discord = v,
+            ("accessibility.cursorSparkles", Bool(v)) => self.app.ui.cursor_sparkles = v,
             ("general.fontDownloadNotice", Bool(v)) => self.app.ui.font_download_notice = v,
             ("general.darkPage", Bool(v)) => self.run("view.darkMode", json!({"value": v})),
             ("general.startScreen", Bool(v)) => self.run("ui.startScreen", json!({"value": v})),

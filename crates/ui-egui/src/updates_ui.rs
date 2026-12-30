@@ -11,6 +11,7 @@ use craft::update::updater::{Action, Status, Updater};
 
 /// What the update flow keeps between passes: the updater and whether the check at start is on.
 pub(crate) struct Runtime {
+    launcher: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     #[cfg(not(target_arch = "wasm32"))]
     updater: Updater,
     /// The desktop app turns the check at start on; tests and the web build leave it off.
@@ -24,8 +25,9 @@ pub(crate) struct Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self {
+            launcher: None,
             #[cfg(not(target_arch = "wasm32"))]
-            updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")).with_translator(translate),
+            updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")).with_translator(translate).with_source(launcher_check()),
             #[cfg(not(target_arch = "wasm32"))]
             startup_check: false,
             #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -103,12 +105,20 @@ fn refused_check() -> craft::update::updater::CheckSource {
 /// A check whose only answer is that the Launcher owns this build's updates.
 #[cfg(not(target_arch = "wasm32"))]
 fn launcher_check() -> craft::update::updater::CheckSource {
-    let why = "Updates for WordCraft Nightly are managed by ArtCraft Launcher. Open ArtCraft Launcher to update it.".to_string();
+    let why = "Updates are managed by f1nb0 Launcher. Open f1nb0 Launcher to update WordCraft.".to_string();
     std::sync::Arc::new(move || Err(why.clone().into()))
 }
 
 /// Help ▸ Check for Updates. The result dialog opens from [`run`] while the updater has a status.
 pub(crate) fn check(app: &mut WordApp) {
+    if app.updates_rt.launcher.is_some() {
+        return;
+    }
+    if let Some(check) = &app.services.check_updates {
+        app.updates_rt.launcher = Some(check());
+        app.status(tl!("Opening f1nb0 Launcher…"));
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     app.updates_rt.updater.check_now();
     #[cfg(target_arch = "wasm32")]
@@ -121,6 +131,22 @@ pub(crate) fn check(app: &mut WordApp) {
 
 /// Once per frame, before the UI: the check at start, and the updater's own work.
 pub(crate) fn tick(app: &mut WordApp, ctx: &egui::Context) {
+    if let Some(pending) = &app.updates_rt.launcher {
+        match pending.try_recv() {
+            Ok(result) => {
+                app.updates_rt.launcher = None;
+                match result {
+                    Ok(()) => app.status(tl!("Update check opened in f1nb0 Launcher")),
+                    Err(error) => app.status_long(error),
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                app.updates_rt.launcher = None;
+                app.status_long(tl!("The update launcher stopped before answering"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let rt = &mut app.updates_rt;
@@ -295,6 +321,6 @@ mod launcher_updates {
     #[test]
     fn a_nightly_check_never_reaches_the_network_and_names_the_launcher() {
         let error = super::launcher_check()().unwrap_err();
-        assert!(error.to_string().contains("ArtCraft Launcher"), "{error}");
+        assert!(error.to_string().contains("f1nb0 Launcher"), "{error}");
     }
 }

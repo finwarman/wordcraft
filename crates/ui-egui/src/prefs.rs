@@ -67,6 +67,8 @@ pub struct Prefs {
     /// Animation effects (smooth scrolling, fades): on, off, or follow the system's setting, which
     /// is the default. An unknown saved value reads as the default.
     pub animations: theme::Animations,
+    /// Optional bounded pointer decoration. Reduced motion suppresses it.
+    pub cursor_sparkles: bool,
     /// The dark-mode switch `ui.json` held before `theme` (#115): read once to migrate, never written.
     #[serde(rename = "dark", skip_serializing)]
     pub(crate) legacy_dark: Option<bool>,
@@ -216,6 +218,7 @@ impl Default for Prefs {
             interface_size: theme::InterfaceSize::default(),
             legacy_interface_size: None,
             animations: theme::Animations::default(),
+            cursor_sparkles: false,
             legacy_dark: None,
             nav_tab: "headings".into(),
             nav_pane: false,
@@ -225,7 +228,7 @@ impl Default for Prefs {
             pane_places: Default::default(),
             pane_order: Vec::new(),
             nav_collapsed: Default::default(),
-            show_discord: true,
+            show_discord: false,
             author: None,
             language: i18n::AUTO.into(),
             editing: wordcraft_engine::Prefs::default(),
@@ -237,7 +240,7 @@ impl Default for Prefs {
             check_spelling: true,
             caret_animation: true,
             keyboard: Shortcuts::default(),
-            ribbon: wordcraft_engine::RibbonLayout::default(),
+            ribbon: fork_ribbon(),
             caption_labels: Vec::new(),
             last_caption_label: String::new(),
             ink_pens: Vec::new(),
@@ -591,4 +594,12 @@ pub(crate) fn contract_recent_path(path: &str) -> String {
 
 pub(crate) fn expand_recent_path(path: &str) -> String {
     expand_recent_path_with(path, home_dir().as_deref())
+}
+
+fn fork_ribbon() -> wordcraft_engine::RibbonLayout {
+    let mut ribbon = wordcraft_engine::RibbonLayout::default();
+    for tab in ["Mailings", "Developer"] {
+        let _ = ribbon.set_hidden(tab, true);
+    }
+    ribbon
 }

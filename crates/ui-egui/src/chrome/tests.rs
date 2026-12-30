@@ -46,7 +46,7 @@ fn click_at(h: &mut egui_kittest::Harness<'static, WordApp>, at: egui::Pos2, but
 
 /// The title bar's title: its button (the bar also names a group of the same text).
 fn title_rect(h: &egui_kittest::Harness<'static, WordApp>) -> egui::Rect {
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Document1 \u{2014} Not saved").rect()
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Document1 - Not saved").rect()
 }
 
 /// The viewport commands the next `steps` passes send.
@@ -573,7 +573,7 @@ fn title_bar_controls_never_overlap_in_a_narrow_window() {
             let right = h.ctx.content_rect().max.x;
             // The bar is named by the title it shows (turning Track Changes on edited the document). The title itself
             // gives way first in a narrow window, so the row is the bar's.
-            let bar = h.get_by_role_and_label(egui::accesskit::Role::Group, "Document1 \u{2014} Edited").rect();
+            let bar = h.get_by_role_and_label(egui::accesskit::Role::Group, "Document1 - Edited").rect();
             let nodes = controls_on_row_of(&h, bar);
             assert!(nodes.iter().any(|(l, _)| l == "Search commands and help"), "{percent}% {width}: {nodes:?}");
             for (i, (la, a)) in nodes.iter().enumerate() {
@@ -974,162 +974,35 @@ fn ribbon_and_chrome_buttons_have_responsive_hover_lighting_and_contrast() {
     }
 }
 
-/// #7311: the title bar's Discord community button keeps its solid accent fill and contrasting
-/// `on_strong` icon/label in both wide (pill with label) and narrow (compact icon-only) windows,
-/// across Light and Dark themes, and still dispatches `ui.discord` when clicked.
+/// Migrated community preferences cannot restore links removed from the fork.
 #[test]
-fn title_bar_discord_button_keeps_accent_fill_and_icon_contrast_in_wide_and_narrow_windows() {
-    use egui::accesskit::Role;
-
-    fn to_color32(rgba: craft::theme::Rgba) -> egui::Color32 {
-        egui::Color32::from(craft::theme::Srgba::from(rgba))
-    }
-
-    for theme in ["light", "dark"] {
-        for (width, expect_compact) in [(1440.0_f32, false), (520.0_f32, true)] {
+fn community_stays_hidden() {
+    for theme in ["classic", "pink", "light", "dark"] {
+        for width in [1440.0, 520.0] {
             let mut a = new_app();
             a.ui.show_discord = true;
-            a.run("ui.theme", json!({"value": theme})).unwrap();
+            a.run("ui.theme", json!({"value":theme})).unwrap();
             let mut h = crate::test_harness::builder().with_size(egui::vec2(width, 700.0)).build_ui_state(app_frame, a);
             crate::test_harness::frames(&mut h, 10);
-
-            let node = h.get_by_role_and_label(Role::Button, "Discord");
-            let rect = node.rect();
-            assert!(rect.is_positive(), "{theme} {width}: Discord button must be laid out");
-            if expect_compact {
-                assert!(rect.width() <= rect.height() + 4.0, "{theme} {width}: expected compact icon-only Discord button, got {rect:?}");
-            } else {
-                assert!(rect.width() > rect.height() + 10.0, "{theme} {width}: expected full labelled Discord pill, got {rect:?}");
-            }
-
-            let env = craft::ui::runtime::env::Env::of_root(&h.ctx);
-            let accent_strong = to_color32(env.tokens.color.accent.strong);
-            let on_strong = to_color32(env.tokens.color.text.on_strong);
-
-            let mut shapes = Vec::new();
-            collect_shapes(&h.output().shapes, &mut shapes);
-
-            let bg = shapes.iter().find_map(|s| match s {
-                egui::Shape::Rect(r)
-                    if (r.rect.min.x - rect.min.x).abs() <= 1.5
-                        && (r.rect.max.x - rect.max.x).abs() <= 1.5
-                        && (r.rect.min.y - rect.min.y).abs() <= 1.5
-                        && (r.rect.max.y - rect.max.y).abs() <= 1.5
-                        && r.fill != egui::Color32::TRANSPARENT =>
-                {
-                    Some(r)
-                }
-                _ => None,
-            });
-            let bg = bg.unwrap_or_else(|| panic!("{theme} {width}: expected a filled background rect for Discord button {rect:?}"));
-            assert_eq!(bg.fill, accent_strong, "{theme} {width}: Discord button fill should be accent.strong");
-            if !expect_compact {
-                let min_pill_radius = (rect.height() / 2.0 - 1.5).floor().max(0.0) as u8;
-                assert!(
-                    bg.corner_radius.nw >= min_pill_radius,
-                    "{theme} {width}: wide Discord button should have pill corners (>= {min_pill_radius}), got {:?}",
-                    bg.corner_radius
-                );
-            }
-
-            let icon_tinted_on_strong = shapes.iter().any(|s| match s {
-                egui::Shape::Mesh(mesh) => {
-                    let bounds = mesh.calc_bounds();
-                    rect.expand(1.5).contains_rect(bounds) && !mesh.vertices.is_empty() && mesh.vertices.iter().all(|v| v.color == on_strong)
-                }
-                _ => false,
-            });
-            assert!(
-                icon_tinted_on_strong,
-                "{theme} {width}: Discord icon inside {rect:?} must paint in text.on_strong ({on_strong:?}), not accent ink"
-            );
-
-            if !expect_compact {
-                let has_label = shapes.iter().any(|s| match s {
-                    egui::Shape::Text(t) => rect.expand(1.5).contains_rect(s.visual_bounding_rect()) && t.galley.text() == "Discord",
-                    _ => false,
-                });
-                assert!(has_label, "{theme} {width}: wide Discord pill must paint its \"Discord\" label");
-            }
-
-            // Clicking the button dispatches `ui.discord` and opens the community URL.
-            h.get_by_role_and_label(Role::Button, "Discord").click();
-            let mut opened = None;
-            for _ in 0..4 {
-                crate::test_harness::step(&mut h);
-                for cmd in &h.output().platform_output.commands {
-                    if let egui::OutputCommand::OpenUrl(url) = cmd {
-                        opened = Some(url.url.clone());
-                    }
-                }
-            }
-            assert_eq!(
-                opened.as_deref(),
-                Some("https://discord.gg/artcraft"),
-                "{theme} {width}: clicking the Discord button should open the community URL"
-            );
+            assert!(h.query_all_by_label_contains("Discord").next().is_none());
+            assert!(h.query_by_label("Customize Quick Access Toolbar").is_some());
+            assert!(h.state_mut().run("ui.discord", json!({})).is_err());
         }
     }
 }
 
-/// #7445: the title bar's Discord community button uses the dedicated single-ink `discordPill` icon
-/// with `on_strong` contrast over the solid accent pill, while the ribbon's Review › Help › Community
-/// Discord button retains the branded `discord` icon with `class="accent"` ink.
+/// Help retains update access after community controls are removed.
 #[test]
-fn discord_icons_distinguish_title_bar_pill_and_ribbon_accent() {
-    use egui::accesskit::Role;
-
-    fn to_color32(rgba: craft::theme::Rgba) -> egui::Color32 {
-        egui::Color32::from(craft::theme::Srgba::from(rgba))
-    }
-
-    for theme in ["light", "dark"] {
+fn help_keeps_update_controls() {
+    for theme in ["classic", "pink", "light", "dark"] {
         let mut a = new_app();
         a.ui.show_discord = true;
-        a.ui.language = "en".into();
-        a.run("ui.theme", json!({"value": theme})).unwrap();
-        a.run("ui.tab", json!({"tab": "Help"})).unwrap();
-
+        a.run("ui.theme", json!({"value":theme})).unwrap();
+        a.run("ui.tab", json!({"tab":"Help"})).unwrap();
         let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 700.0)).build_ui_state(app_frame, a);
         crate::test_harness::frames(&mut h, 6);
-
-        let env = craft::ui::runtime::env::Env::of_root(&h.ctx);
-        let on_strong = to_color32(env.tokens.color.text.on_strong);
-        let accent_solid = to_color32(env.tokens.color.accent.solid);
-
-        let mut shapes = Vec::new();
-        collect_shapes(&h.output().shapes, &mut shapes);
-
-        // 1. Title-bar button uses discordPill icon (single-ink text.on_strong).
-        let title_bar_node = h.get_by_role_and_label(Role::Button, "Discord");
-        let title_bar_rect = title_bar_node.rect();
-        assert!(title_bar_rect.is_positive(), "{theme}: Title-bar Discord button must be laid out");
-
-        let title_bar_icon_on_strong = shapes.iter().any(|s| match s {
-            egui::Shape::Mesh(mesh) => {
-                let bounds = mesh.calc_bounds();
-                title_bar_rect.expand(1.5).contains_rect(bounds) && !mesh.vertices.is_empty() && mesh.vertices.iter().all(|v| v.color == on_strong)
-            }
-            _ => false,
-        });
-        assert!(title_bar_icon_on_strong, "{theme}: Title-bar Discord icon inside {title_bar_rect:?} must paint in text.on_strong ({on_strong:?})");
-
-        // 2. Ribbon Help › Community Discord button uses discord icon with class="accent".
-        let ribbon_node = h
-            .query_all_by_role(Role::Button)
-            .find(|n| n.accesskit_node().label().is_some_and(|l| l.contains("Discord")) && n.rect() != title_bar_rect)
-            .expect("Ribbon Community Discord button");
-        let ribbon_rect = ribbon_node.rect();
-        assert!(ribbon_rect.is_positive(), "{theme}: Ribbon Community Discord button must be laid out");
-
-        let ribbon_icon_accent = shapes.iter().any(|s| match s {
-            egui::Shape::Mesh(mesh) => {
-                let bounds = mesh.calc_bounds();
-                ribbon_rect.expand(1.5).contains_rect(bounds) && !mesh.vertices.is_empty() && mesh.vertices.iter().all(|v| v.color == accent_solid)
-            }
-            _ => false,
-        });
-        assert!(ribbon_icon_accent, "{theme}: Ribbon Community Discord icon inside {ribbon_rect:?} must paint in accent.solid ({accent_solid:?})");
+        assert!(h.query_all_by_label_contains("Discord").next().is_none());
+        assert!(h.query_all_by_label_contains("Check for").next().is_some());
     }
 }
 
@@ -1139,7 +1012,9 @@ fn discord_icons_distinguish_title_bar_pill_and_ribbon_accent() {
 #[test]
 fn status_bar_view_mode_toggles_and_zoom_slider_proportions() {
     use egui::accesskit::Role;
-    let h = harness(new_app());
+    let mut app = new_app();
+    app.ui.theme = crate::theme::Appearance::Light;
+    let h = harness(app);
 
     let focus = h.get_by_role_and_label(Role::Button, "Focus").rect();
     let read_mode = h.get_by_role_and_label(Role::Button, "Read Mode").rect();
@@ -1247,6 +1122,7 @@ fn the_title_bar_search_keeps_its_index_until_the_commands_or_the_language_chang
 #[test]
 fn slot_versions_stay_stable_while_idle_or_scrolling_and_invalidate_on_changes() {
     let mut app = new_app();
+    app.ui.theme = crate::theme::Appearance::Light;
     let tb0 = app.title_bar_slot_version().expect("title bar memoizes while closed");
     let sb0 = app.status_bar_slot_version().expect("status bar memoizes without toast");
     let rb0 = app.ribbon_slot_version().expect("ribbon memoizes when settled");
@@ -1442,6 +1318,7 @@ fn ribbon_reruns_for_non_rev_state() {
     assert_ne!(h.state().ribbon_slot_version(), Some(rb_src));
 
     // 3. session.merge on Mailings tab at the same rev.
+    h.state_mut().session.ribbon.set_hidden("Mailings", false).unwrap();
     h.state_mut().run("ui.tab", json!({"tab": "Mailings"})).unwrap();
     crate::test_harness::frames(&mut h, 2);
     let rb_merge = h.state().ribbon_slot_version().unwrap();

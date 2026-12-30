@@ -166,7 +166,13 @@ fn recently_used_fonts_refuse_overlong_names_and_huge_lists() {
 #[test]
 fn interface_theme_migrates_and_survives_a_restart() {
     use crate::theme::Appearance;
-    for (saved, want) in [(r#"{"dark": false}"#, Appearance::Light), (r#"{"dark": true}"#, Appearance::Dark), ("{}", Appearance::System)] {
+    for (saved, want) in [
+        (r#"{"dark": false}"#, Appearance::Light),
+        (r#"{"dark": true}"#, Appearance::Dark),
+        ("{}", Appearance::Classic),
+        (r#"{"theme":"pink"}"#, Appearance::Pink),
+        (r#"{"theme":"classic"}"#, Appearance::Classic),
+    ] {
         let mut a = app();
         a.apply_prefs(legacy_ui_json(saved.as_bytes()).unwrap().0);
         assert_eq!(a.ui.theme, want, "{saved}");
@@ -391,4 +397,18 @@ fn lists_keep_the_entries_another_process_added() {
         assert!(a.iter().all(|e| shows.contains(e)), "{list}: the later process shows the earlier one's entries: {shows:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fork_prefs_survive_restart() {
+    let mut first = app();
+    first.ui.theme = crate::theme::Appearance::Pink;
+    first.ui.cursor_sparkles = true;
+    first.session.ribbon.set_hidden("Developer", false).unwrap();
+    let saved = serde_json::to_vec(&first.prefs()).unwrap();
+    let mut next = app();
+    next.apply_prefs(serde_json::from_slice(&saved).unwrap());
+    assert_eq!(next.ui.theme, crate::theme::Appearance::Pink);
+    assert!(next.ui.cursor_sparkles);
+    assert!(next.session.ribbon.tabs().iter().any(|t| t.name == "Developer" && !t.hidden));
 }
