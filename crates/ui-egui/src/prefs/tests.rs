@@ -2,6 +2,33 @@ use crate::prefs::{Prefs, import_legacy_window, legacy_ui_json};
 use crate::{MAX_FONT_NAME_BYTES, MAX_RECENT_FONTS, Services, StatusCount, WordApp, push_recent_font};
 use serde_json::json;
 
+#[test]
+fn legacy_citations_stay_hidden() {
+    let mut saved = serde_json::to_value(Prefs::default()).unwrap();
+    let tabs = saved["ribbon"]["tabs"].as_array_mut().unwrap();
+    let citations = tabs.iter_mut().find(|tab| tab["name"] == "Citations").unwrap();
+    citations["name"] = serde_json::json!("Zotero");
+    citations["hidden"] = serde_json::json!(true);
+    let (prefs, errors) = legacy_ui_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(errors.is_empty());
+    assert!(prefs.ribbon.tabs().iter().find(|tab| tab.name == "Citations").unwrap().hidden);
+}
+
+#[test]
+fn legacy_citations_keep_choices() {
+    for tabs in [
+        json!([{"name": "Zotero", "custom": true, "hidden": true}]),
+        json!([{"name": "Zotero", "hidden": true}, {"name": "Citations", "hidden": false}]),
+    ] {
+        let (prefs, errors) = legacy_ui_json(&serde_json::to_vec(&json!({"ribbon": {"tabs": tabs}})).unwrap()).unwrap();
+        assert!(errors.is_empty());
+        assert!(!prefs.ribbon.tabs().iter().find(|tab| tab.name == "Citations").unwrap().hidden);
+        if tabs[0]["custom"] == true {
+            assert!(prefs.ribbon.tabs().iter().any(|tab| tab.name == "Zotero" && tab.custom && tab.hidden));
+        }
+    }
+}
+
 fn app() -> WordApp {
     WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default())
 }

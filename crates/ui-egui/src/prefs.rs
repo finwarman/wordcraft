@@ -11,6 +11,9 @@ use serde_json::{Map, Value};
 use crate::scroll::ScrollSpeed;
 use crate::{DEFAULT_TAB, DisplayServer, MAX_RECENT, MAX_RECENT_FONTS, StatusCount, dialogs_insert, i18n, panes, print_page, theme};
 
+const LEGACY_CITATIONS_TAB: &str = "Zotero";
+const CITATIONS_TAB: &str = "Citations";
+
 /// The user's custom shortcuts. A wrapper because `craft::keymap::Overrides` has no `PartialEq`, which
 /// [`Settings`] needs to see whether a save is due.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -343,6 +346,7 @@ pub fn legacy_ui_json(bytes: &[u8]) -> Result<(Prefs, Vec<SectionError>), String
     let keyboard = map.remove("keyboard");
     let recent_fonts = map.remove("recentFonts");
     migrate_units_of(&mut v);
+    migrate_citations_tab(&mut v);
     let (mut prefs, mut errors) = lenient(&v);
     if let Some(saved) = keyboard {
         match legacy_keyboard(&saved) {
@@ -364,6 +368,21 @@ pub fn legacy_ui_json(bytes: &[u8]) -> Result<(Prefs, Vec<SectionError>), String
 
 fn migrate_units_of(v: &mut Value) {
     crate::migrate_units(v);
+}
+
+fn migrate_citations_tab(value: &mut Value) {
+    let Some(tabs) = value.pointer_mut("/ribbon/tabs").and_then(Value::as_array_mut) else { return };
+    let built_in = |tab: &Value, name: &str| {
+        tab.get("custom").and_then(Value::as_bool) != Some(true)
+            && tab.get("name").and_then(Value::as_str).is_some_and(|saved| saved.eq_ignore_ascii_case(name))
+    };
+    if tabs.iter().any(|tab| built_in(tab, CITATIONS_TAB)) {
+        return;
+    }
+    // Rename before RibbonLayout normalizes, so its position, groups and hidden state survive.
+    for tab in tabs.iter_mut().filter(|tab| built_in(tab, LEGACY_CITATIONS_TAB)) {
+        tab["name"] = Value::String(CITATIONS_TAB.into());
+    }
 }
 
 /// The saved shortcuts in either shape: the old `{"assigned", "removed"}` map becomes overrides

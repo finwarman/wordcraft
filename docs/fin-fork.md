@@ -12,7 +12,7 @@ This fork combines upstream v0.22.0 with the Classic and Pink interface work fro
 
 The Mac bundle identifier is `dev.f1nb0.wordcraft`. The launcher installs it at `~/Applications/f1nb0/WordCraft.app`. Official WordCraft uses a separate bundle and profile.
 
-Settings, fonts, templates, recovery files and logs stay in `~/Library/Application Support/WordCraft Fin`. The first upgraded launch imports that profile's old `ui.json` into `config.toml`. The legacy file is retained. The official `WordCraft` profile is never imported.
+Settings, fonts, templates, recovery files and logs stay in `~/Library/Application Support/WordCraft Fin`. The first upgraded launch imports that profile's old `ui.json` into `config.toml`, retaining the renamed Citations tab's customization. The legacy file is retained. The official `WordCraft` profile is never imported.
 
 Updating replaces the app bundle. Documents and settings stay outside it. Save and quit normally before installing. Keep a backup of documents and the profile when testing preview builds.
 
