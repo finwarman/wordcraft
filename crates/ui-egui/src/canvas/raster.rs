@@ -10,8 +10,9 @@ use wordcraft_render::PixelRegion;
 
 use super::source::WordPages;
 
-const OFFSCREEN_BYTES: usize = 64 * 1024 * 1024;
+const OFFSCREEN_BYTES: usize = 16 * 1024 * 1024;
 const OFFSCREEN_ENTRIES: usize = 8;
+const PREVIEW_SIDE: u32 = 384;
 const OVERSCAN: u32 = 192;
 const CROP_QUANTUM: u32 = 128;
 const RASTER_LANES: usize = 2;
@@ -48,6 +49,14 @@ struct CropKey {
     scale: u32,
     density: u32,
     region: PixelRegion,
+    kind: RasterKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RasterKind {
+    Detail,
+    Preview,
 }
 
 impl CropKey {
@@ -59,6 +68,8 @@ impl CropKey {
 #[derive(Clone, Default)]
 struct CropCache {
     keys: Vec<CropKey>,
+    visible: Vec<CropKey>,
+    fallbacks: Vec<CropKey>,
 }
 
 /// Keep every visible raster, then the nearest offscreen rasters within the byte budget.
@@ -81,11 +92,23 @@ fn retain_nearest(keys: &mut Vec<CropKey>, visible: &[CropKey], budget: usize) {
     });
 }
 
+fn retire_scales(keys: &mut Vec<CropKey>, visible: &[CropKey], fallbacks: &[CropKey]) {
+    keys.retain(|key| {
+        key.kind == RasterKind::Preview
+            || fallbacks.contains(key)
+            || visible.iter().any(|shown| key.scale == shown.scale && key.density == shown.density)
+    });
+}
+
 fn contains(outer: PixelRegion, inner: PixelRegion) -> bool {
     (0..2).all(|axis| {
         outer.origin[axis] <= inner.origin[axis]
             && outer.origin[axis].saturating_add(outer.size[axis]) >= inner.origin[axis].saturating_add(inner.size[axis])
     })
+}
+
+fn can_reuse(region: PixelRegion, seen: PixelRegion, side: u32) -> bool {
+    contains(region, seen) && (0..2).all(|axis| region.size[axis] <= seen.size[axis].saturating_add(2 * (OVERSCAN + CROP_QUANTUM)).min(side))
 }
 
 /// Integer crop origins preserve the full-page grid. Overscan absorbs small scrolls.
@@ -197,50 +220,37 @@ fn store(ui: &Ui, id: Id) -> Thumbnails<CropKey> {
     Thumbnails::in_context(ui.ctx(), id, options)
 }
 
-enum NearEdge {
-    Before,
-    After,
+fn preview_key(pages: &WordPages, page: usize, ppp: f32) -> CropKey {
+    let size = pages.page_size(page);
+    let scale = PREVIEW_SIDE as f64 / size.width.max(size.height);
+    let extent = |side: f64| ((side * scale).ceil() as u32).clamp(1, PREVIEW_SIDE);
+    CropKey {
+        document: pages.document_id(),
+        display: pages.crop_display(),
+        content: pages.crop_content(page),
+        page,
+        scale: (scale as f32).to_bits(),
+        density: ppp.to_bits(),
+        region: PixelRegion { origin: [0, 0], size: [extent(size.width), extent(size.height)] },
+        kind: RasterKind::Preview,
+    }
 }
 
 fn prefetch(ui: &Ui, body: &PageBody<'_>, pages: &WordPages, thumbnails: &Thumbnails<CropKey>, cache: &mut CropCache) -> Vec<CropKey> {
     let (Some(first), Some(last)) = (body.pages.first(), body.pages.last()) else { return Vec::new() };
-    let before = first.page.checked_sub(1).map(|page| (page, first, NearEdge::Before));
-    let after = last.page.checked_add(1).filter(|page| *page < pages.page_count()).map(|page| (page, last, NearEdge::After));
+    let before = first.page.checked_sub(1);
+    let after = last.page.checked_add(1).filter(|page| *page < pages.page_count());
     let ppp = ui.ctx().pixels_per_point();
     let source = CropSource(pages, Priority::NEAR);
     let mut near = Vec::new();
-    for (page, placed, edge) in before.into_iter().chain(after) {
-        let scale = placed.scale as f32 * ppp;
-        if !scale.is_finite() || scale <= 0.0 {
-            continue;
+    for page in before.into_iter().chain(after) {
+        let key = preview_key(pages, page, ppp);
+        let request = ThumbRequest::exact(key.region.size[0].max(key.region.size[1]) as f32 / ppp, ppp);
+        thumbnails.state(ui.ctx(), &source, &key, &request, Priority::NEAR);
+        if !cache.keys.contains(&key) {
+            cache.keys.push(key.clone());
         }
-        let size = pages.page_size(page);
-        let bounds = [(size.width * f64::from(scale)).ceil() as u32, (size.height * f64::from(scale)).ceil() as u32];
-        let height = ((body.rect.height() * ppp).ceil() as u32).min(bounds[1]);
-        let width = ((body.rect.width() * ppp).ceil() as u32).min(bounds[0]);
-        let x = (((body.rect.min.x - placed.rect.min.x) * ppp).floor().max(0.0) as u32).min(bounds[0].saturating_sub(width));
-        let y = match edge {
-            NearEdge::Before => bounds[1].saturating_sub(height),
-            NearEdge::After => 0,
-        };
-        let seen = PixelRegion { origin: [x, y], size: [width, height] };
-        for region in crop_regions(bounds, seen, texture_side(ui.ctx())) {
-            let key = CropKey {
-                document: pages.document_id(),
-                display: pages.crop_display(),
-                content: pages.crop_content(page),
-                page,
-                scale: scale.to_bits(),
-                density: ppp.to_bits(),
-                region,
-            };
-            let request = ThumbRequest::exact(region.size[0].max(region.size[1]) as f32 / ppp, ppp);
-            thumbnails.state(ui.ctx(), &source, &key, &request, Priority::NEAR);
-            if !cache.keys.contains(&key) {
-                cache.keys.push(key.clone());
-            }
-            near.push(key);
-        }
+        near.push(key);
     }
     near
 }
@@ -260,12 +270,25 @@ impl Drop for RasterLease {
 
 pub(super) fn inspect(lease: &RasterLease) -> serde_json::Value {
     let stats = lease.thumbnails.cache().statistics(&lease.ctx);
-    let keys = lease.ctx.data_mut(|data| data.get_temp::<CropCache>(lease.id).unwrap_or_default()).keys;
-    let regions: Vec<_> = keys
+    let cache = lease.ctx.data_mut(|data| data.get_temp::<CropCache>(lease.id).unwrap_or_default());
+    let bytes = |keys: &[CropKey]| -> usize {
+        keys.iter()
+            .filter_map(|key| lease.thumbnails.cache().state(&lease.ctx, key, Revision::new(0)).shown())
+            .map(|texture| texture.size.width as usize * texture.size.height as usize * 4)
+            .sum()
+    };
+    let visible_bytes = bytes(&cache.visible);
+    let fallback_bytes = bytes(&cache.fallbacks);
+    let regions: Vec<_> = cache
+        .keys
         .iter()
-        .map(|key| serde_json::json!({"page": key.page, "origin": key.region.origin, "size": key.region.size, "scale": f32::from_bits(key.scale)}))
+        .map(|key| {
+            serde_json::json!({"page": key.page, "origin": key.region.origin, "size": key.region.size, "scale": f32::from_bits(key.scale),
+            "kind": key.kind, "visible": cache.visible.contains(key), "fallback": cache.fallbacks.contains(key)})
+        })
         .collect();
-    serde_json::json!({"entries": stats.entries, "bytes": stats.bytes, "offscreenBudgetBytes": OFFSCREEN_BYTES, "regions": regions})
+    serde_json::json!({"entries": stats.entries, "bytes": stats.bytes, "visibleBytes": visible_bytes, "fallbackBytes": fallback_bytes,
+        "offscreenBytes": stats.bytes.saturating_sub(visible_bytes).saturating_sub(fallback_bytes), "offscreenBudgetBytes": OFFSCREEN_BYTES, "regions": regions})
 }
 
 pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, lease: &mut Option<RasterLease>) -> usize {
@@ -288,6 +311,7 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
     cache.keys.retain(|key| key.document == document && key.display == display);
     thumbnails.retain(ui.ctx(), |key| cache.keys.contains(key));
     let mut visible = Vec::new();
+    let mut fallbacks = Vec::new();
     for placed in body.pages {
         let scale = placed.scale as f32 * ppp;
         if !scale.is_finite() || scale <= 0.0 {
@@ -295,7 +319,9 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
         }
         let (top, bottom) = placed.band;
         let band = Rect::from_min_max(pos2(placed.rect.min.x, placed.rect.min.y + top), pos2(placed.rect.max.x, placed.rect.min.y + bottom));
-        let seen = placed.rect.intersect(band).intersect(body.rect).intersect(ui.clip_rect());
+        let shown = placed.rect.intersect(band).intersect(body.rect).intersect(ui.clip_rect());
+        let pixel = |n: f32| (n * ppp).round() / ppp;
+        let seen = Rect::from_min_max(pos2(pixel(shown.min.x), pixel(shown.min.y)), pos2(pixel(shown.max.x), pixel(shown.max.y)));
         if !seen.is_positive() {
             continue;
         }
@@ -308,10 +334,11 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
         let content = pages.crop_content(placed.page);
         let reused = cache.keys.iter().find(|key| {
             key.page == placed.page
+                && key.kind == RasterKind::Detail
                 && key.content == content
                 && key.scale == scale.to_bits()
                 && key.density == ppp.to_bits()
-                && contains(key.region, seen_pixels)
+                && can_reuse(key.region, seen_pixels, texture_side(ui.ctx()))
         });
         let regions = reused.map_or_else(|| crop_regions(bounds, seen_pixels, texture_side(ui.ctx())), |key| vec![key.region]);
         let page_origin = pos2((placed.rect.min.x * ppp).round() / ppp, (placed.rect.min.y * ppp).round() / ppp);
@@ -319,7 +346,16 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
         let mut pictures = Vec::new();
         let mut holes = vec![view.seen];
         for region in regions {
-            let key = CropKey { document, display, content, page: placed.page, scale: scale.to_bits(), density: ppp.to_bits(), region };
+            let key = CropKey {
+                document,
+                display,
+                content,
+                page: placed.page,
+                scale: scale.to_bits(),
+                density: ppp.to_bits(),
+                region,
+                kind: RasterKind::Detail,
+            };
             let request = ThumbRequest::exact(region.size[0].max(region.size[1]) as f32 / ppp, ppp);
             let state = thumbnails.state(ui.ctx(), &source, &key, &request, Priority::VISIBLE);
             if let Some(texture) = state.shown() {
@@ -331,19 +367,27 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
             }
             visible.push(key);
         }
-        visible.extend(paint_fallbacks(ui, thumbnails, &cache.keys, &view, holes));
+        fallbacks.extend(paint_fallbacks(ui, thumbnails, &cache.keys, &view, holes));
         for (key, texture) in pictures {
             ui.painter_at(view.seen).image(texture.id, view.target(&key), texture.uv(), Color32::WHITE);
         }
     }
     let near = prefetch(ui, body, pages, thumbnails, &mut cache);
+    retire_scales(&mut cache.keys, &visible, &fallbacks);
     // Cancel obsolete pending scales rather than let a zoom build a queue of old renders.
-    cache
-        .keys
-        .retain(|key| visible.contains(key) || near.contains(key) || thumbnails.cache().state(ui.ctx(), key, Revision::new(0)).shown().is_some());
-    retain_nearest(&mut cache.keys, &visible, OFFSCREEN_BYTES);
+    cache.keys.retain(|key| {
+        visible.contains(key)
+            || fallbacks.contains(key)
+            || near.contains(key)
+            || thumbnails.cache().state(ui.ctx(), key, Revision::new(0)).shown().is_some()
+    });
+    // Only pixels painted in this view bypass the offscreen budget. Near work never does.
+    let protected: Vec<_> = visible.iter().chain(&fallbacks).cloned().collect();
+    retain_nearest(&mut cache.keys, &protected, OFFSCREEN_BYTES);
     thumbnails.retain(ui.ctx(), |key| cache.keys.contains(key));
     let resident = thumbnails.cache().statistics(ui.ctx()).entries;
+    cache.visible = visible;
+    cache.fallbacks = fallbacks;
     ui.ctx().data_mut(|data| data.insert_temp(id, cache));
     resident
 }
@@ -351,6 +395,74 @@ pub(super) fn show(ui: &mut Ui, body: &PageBody<'_>, pages: &WordPages, id: Id, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_previews_stay_small() {
+        let mut app = crate::WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Preview content")), Default::default());
+        let layout = app.session.layout();
+        let pages = WordPages::new(&mut app, &layout, false, None, Some(6.0), Some(0));
+        let key = preview_key(&pages, 0, 2.0);
+        assert!(key.region.size.iter().all(|&side| side <= PREVIEW_SIDE));
+        assert!(key.bytes() <= (PREVIEW_SIDE * PREVIEW_SIDE * 4) as usize);
+        assert!(f32::from_bits(key.scale) < 6.0 * 2.0, "near pages never allocate a native-resolution screen");
+        let render = pages.render_crop(key.page, f32::from_bits(key.scale), key.region, 2.0, Priority::NEAR);
+        assert!(matches!(render, ThumbRender::Later(_)), "near work stays on the host queue even for the caret page");
+        app.canvas.page_keys = pages.into_keys();
+    }
+
+    #[test]
+    fn resize_drops_large_crops() {
+        let large = PixelRegion { origin: [0, 0], size: [4000, 3500] };
+        let small = PixelRegion { origin: [500, 500], size: [800, 700] };
+        assert!(contains(large, small));
+        assert!(!can_reuse(large, small, 4096), "resizing down must not pin a former large viewport as visible");
+        let local = crop_regions([8000, 10000], small, 4096)[0];
+        assert!(can_reuse(local, small, 4096), "normal overscan remains reusable");
+    }
+
+    #[test]
+    fn old_zoom_retires_when_unused() {
+        let current = CropKey {
+            document: 1,
+            display: 2,
+            content: 3,
+            page: 0,
+            scale: 5.0f32.to_bits(),
+            density: 2.0f32.to_bits(),
+            region: PixelRegion { origin: [0, 0], size: [3000, 1800] },
+            kind: RasterKind::Detail,
+        };
+        let old_zoom = CropKey { scale: 1.0f32.to_bits(), ..current.clone() };
+        let mut keys = vec![current.clone(), old_zoom.clone()];
+        retire_scales(&mut keys, std::slice::from_ref(&current), std::slice::from_ref(&old_zoom));
+        assert!(keys.contains(&old_zoom), "a painted fallback survives while native pixels are pending");
+        retire_scales(&mut keys, std::slice::from_ref(&current), &[]);
+        assert_eq!(keys, vec![current], "a ready native view releases obsolete zoom textures");
+    }
+
+    #[test]
+    fn near_shares_offscreen_budget() {
+        let current = CropKey {
+            document: 1,
+            display: 2,
+            content: 3,
+            page: 0,
+            scale: 5.0f32.to_bits(),
+            density: 2.0f32.to_bits(),
+            region: PixelRegion { origin: [0, 0], size: [3000, 1800] },
+            kind: RasterKind::Detail,
+        };
+        let near = CropKey {
+            page: 1,
+            scale: 0.5f32.to_bits(),
+            region: PixelRegion { origin: [0, 0], size: [300, 384] },
+            kind: RasterKind::Preview,
+            ..current.clone()
+        };
+        let mut keys = vec![current.clone(), near.clone()];
+        retain_nearest(&mut keys, std::slice::from_ref(&current), near.bytes() - 1);
+        assert_eq!(keys, vec![current], "near work cannot bypass the budget even while its job is pending");
+    }
 
     #[test]
     fn fallbacks_keep_current_pixels() {
@@ -365,6 +477,7 @@ mod tests {
             scale: 1.0f32.to_bits(),
             density: 1.0f32.to_bits(),
             region: PixelRegion { origin: [0, 0], size: [100, 100] },
+            kind: RasterKind::Detail,
         };
         let closer = CropKey { scale: 2.0f32.to_bits(), ..key.clone() };
         let stale = CropKey { display: 99, scale: 3.0f32.to_bits(), ..key.clone() };
@@ -393,6 +506,7 @@ mod tests {
             scale: 2.0f32.to_bits(),
             density: 1.0f32.to_bits(),
             region: PixelRegion { origin: [10, 20], size: [30, 40] },
+            kind: RasterKind::Detail,
         };
         let seen = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
         let view = RasterView { page: 0, display: 2, content: 3, seen, origin: pos2(0.0, 0.0), scale: 4.0, ppp: 1.0 };
@@ -444,6 +558,7 @@ mod tests {
                 scale: 1.0f32.to_bits(),
                 density: 1.0f32.to_bits(),
                 region: PixelRegion { origin: [0, 0], size: [1, 1] },
+                kind: RasterKind::Detail,
             };
             let request = ThumbRequest::exact(1.0, 1.0);
             let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -527,6 +642,7 @@ mod tests {
             scale: 1.0f32.to_bits(),
             density: 1.0f32.to_bits(),
             region: PixelRegion { origin: [0, 0], size: [100, 100] },
+            kind: RasterKind::Detail,
         };
         let visible = vec![key(10)];
         let mut keys = vec![key(1), key(9), key(10), key(11), key(30)];

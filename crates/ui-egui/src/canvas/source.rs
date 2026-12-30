@@ -169,7 +169,8 @@ impl WordPages {
         let (doc, layout) = (Arc::clone(&self.doc), Arc::clone(&self.layout));
         let mut options = self.options.clone();
         options.display.hide_object = self.hidden.as_ref().filter(|(hidden, _)| *hidden == index).map(|(_, pos)| pos.clone());
-        options.lcd = lcd_for(self.smoothing, self.screen_text.subpixel, self.screen_text.stripes, ppp);
+        options.lcd =
+            if priority == Priority::VISIBLE { lcd_for(self.smoothing, self.screen_text.subpixel, self.screen_text.stripes, ppp) } else { None };
         let draw = move || {
             let page = layout.pages.get(index)?;
             let img = wordcraft_render::render_pixels(&doc, page, scale, region, &options);

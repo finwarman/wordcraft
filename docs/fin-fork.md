@@ -5,7 +5,7 @@ This fork combines upstream v0.22.0 with the Classic and Pink interface work fro
 - Shared palette source: Square Mail's `ui/themes.json`. Generated token digest: `c9d729477af79c5a3b558137b788005934512320a9608909f2e3426f7315f0b7`.
 - Square caption, vector window controls, static sparkles and an optional bounded cursor trail. Reduced motion suppresses the trail.
 - Original theme-driven Dock artwork. Signed app resources stay unchanged.
-- Viewport crops retain native resolution. Each canvas has a 64 MiB and 8-entry offscreen cache limit. Visible textures, working buffers and other app memory are additional.
+- Viewport crops retain native resolution. Each canvas has a 16 MiB and 8-entry offscreen cache limit. Adjacent pages use previews capped at 384 pixels. Visible textures, working buffers and other app memory are additional.
 - Template previews and installed UI-font lookup run on bounded background workers.
 - Mailings and Developer tabs start hidden. Explicit ribbon customizations remain editable.
 - Updates come through [f1nb0 Apps](https://f1nb0.dev/apps/), never upstream's self-updater.
